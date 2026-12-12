@@ -550,7 +550,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                 }
                                 busy = false
                                 notice = if (saved.ok) "Профиль сохранён" else saved.message
-                                if (saved.ok) { myAvatar = finalAvatar; avatarUri = null; profileScreen = false; loadProfiles(current, userId) }
+                                if (saved.ok) { myAvatar = finalAvatar; avatarUri = null; profileScreen = false; profiles = emptyList() }
                             }
                         }, enabled = !busy && myName.isNotBlank() && (myUsername.isBlank() || myUsername.length >= 3), modifier = Modifier.fillMaxWidth()) { Text("Сохранить") }
                     }
