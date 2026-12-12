@@ -409,7 +409,32 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                 if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
                                 else Text(if (awaitingCode) "Подтвердить email" else if (isRegister) "Зарегистрироваться" else "Войти", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             }
-                            if (awaitingCode) TextButton(onClick = { awaitingCode = false; code = ""; notice = "Проверь адрес и попробуй снова" }, enabled = !busy, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Изменить email") }
+                            if (awaitingCode) {
+                                TextButton(
+                                    onClick = {
+                                        busy = true
+                                        notice = "Отправляем новый код…"
+                                        scope.launch {
+                                            val resend = withContext(Dispatchers.IO) {
+                                                apiRequest("POST", "/auth/v1/resend", body = JSONObject()
+                                                    .put("type", "signup")
+                                                    .put("email", email.trim()))
+                                            }
+                                            busy = false
+                                            notice = if (resend.ok) {
+                                                "Запрос на повторную отправку принят. Проверь входящие и папку «Спам»."
+                                            } else resend.message
+                                        }
+                                    },
+                                    enabled = !busy,
+                                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                                ) { Text("Отправить код повторно") }
+                                TextButton(
+                                    onClick = { awaitingCode = false; code = ""; notice = "Проверь адрес и попробуй снова" },
+                                    enabled = !busy,
+                                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                                ) { Text("Изменить email") }
+                            }
                         }
                     }
                     Spacer(Modifier.height(22.dp))
