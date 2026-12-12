@@ -5,8 +5,12 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -40,58 +45,72 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class ApiResult(
-    val ok: Boolean,
-    val message: String,
-    val accessToken: String? = null,
-    val refreshToken: String? = null
-)
+private data class ApiResult(val ok: Boolean, val message: String, val raw: String = "") {
+    val json: JSONObject get() = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+}
 
-private fun supabaseRequest(path: String, body: JSONObject): ApiResult {
+private fun apiRequest(method: String, path: String, token: String? = null, body: JSONObject? = null, prefer: String? = null): ApiResult {
     if (BuildConfig.SUPABASE_URL.isBlank() || BuildConfig.SUPABASE_ANON_KEY.isBlank()) {
         return ApiResult(false, "Не настроено подключение Supabase. Проверь Secrets сборки.")
     }
     return try {
-        val connection = (URL(BuildConfig.SUPABASE_URL + path).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
+        val isAuth = path.startsWith("/auth/")
+        val base = if (isAuth) BuildConfig.SUPABASE_URL else BuildConfig.SUPABASE_URL + "/rest/v1"
+        val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
             connectTimeout = 15000
             readTimeout = 15000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
             setRequestProperty("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            setRequestProperty("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            setRequestProperty("Authorization", "Bearer ${token ?: BuildConfig.SUPABASE_ANON_KEY}")
+            setRequestProperty("Content-Type", "application/json")
+            if (prefer != null) setRequestProperty("Prefer", prefer)
+            if (body != null) doOutput = true
         }
-        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val status = connection.responseCode
         val stream = if (status in 200..299) connection.inputStream else connection.errorStream
         val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
         connection.disconnect()
-        val json = runCatching { JSONObject(response) }.getOrElse { JSONObject() }
-        if (status in 200..299) {
-            ApiResult(
-                true,
-                "Готово",
-                json.optString("access_token").takeIf { it.isNotBlank() },
-                json.optString("refresh_token").takeIf { it.isNotBlank() }
-            )
-        } else {
+        if (status in 200..299) ApiResult(true, "Готово", response)
+        else {
+            val json = runCatching { JSONObject(response) }.getOrElse { JSONObject() }
             val raw = sequenceOf("msg", "message", "error_description", "error")
-                .mapNotNull { json.optString(it).takeIf { value -> value.isNotBlank() && value != "null" } }
-                .firstOrNull()
+                .mapNotNull { json.optString(it).takeIf { v -> v.isNotBlank() && v != "null" } }.firstOrNull()
             val friendly = when {
                 raw?.contains("Invalid login credentials", true) == true -> "Неверная почта или пароль."
                 raw?.contains("Email not confirmed", true) == true -> "Сначала подтверди email по письму."
                 raw?.contains("User already registered", true) == true -> "Этот email уже зарегистрирован. Попробуй войти."
                 raw?.contains("Password should be", true) == true -> "Пароль слишком короткий. Используй не менее 8 символов."
                 raw?.contains("For security purposes", true) == true -> "Слишком часто. Подожди немного и попробуй снова."
-                else -> raw ?: "Ошибка сервера ($status). Проверь настройки Supabase."
+                else -> raw ?: "Ошибка сервера ($status)."
             }
-            ApiResult(false, friendly)
+            ApiResult(false, friendly, response)
         }
     } catch (_: Exception) {
-        ApiResult(false, "Не удалось подключиться. Проверь интернет и адрес Supabase.")
+        ApiResult(false, "Не удалось подключиться. Проверь интернет и настройки Supabase.")
     }
 }
+
+private data class Profile(val id: String, val email: String, val username: String, val displayName: String) {
+    val title: String get() = displayName.ifBlank { username.ifBlank { email.substringBefore("@").ifBlank { "Пользователь" } } }
+}
+private data class ChatMessage(val id: String, val senderId: String, val body: String, val createdAt: String)
+
+private fun parseProfiles(raw: String): List<Profile> = runCatching {
+    val array = JSONArray(raw)
+    (0 until array.length()).map { i ->
+        val o = array.getJSONObject(i)
+        Profile(o.optString("id"), o.optString("email"), o.optString("username"), o.optString("display_name"))
+    }
+}.getOrElse { emptyList() }
+
+private fun parseMessages(raw: String): List<ChatMessage> = runCatching {
+    val array = JSONArray(raw)
+    (0 until array.length()).map { i ->
+        val o = array.getJSONObject(i)
+        ChatMessage(o.optString("id"), o.optString("sender_id"), o.optString("body"), o.optString("created_at"))
+    }
+}.getOrElse { emptyList() }
 
 @Composable
 private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPreferences) {
@@ -102,51 +121,213 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     var isRegister by remember { mutableStateOf(true) }
     var awaitingCode by remember { mutableStateOf(false) }
     var token by remember { mutableStateOf(initialToken) }
+    var userId by remember { mutableStateOf(prefs.getString("user_id", null) ?: "") }
     var notice by remember { mutableStateOf("Создай аккаунт или войди в существующий") }
     var busy by remember { mutableStateOf(false) }
+    var profiles by remember { mutableStateOf<List<Profile>>(emptyList()) }
+    var search by remember { mutableStateOf("") }
+    var activeChat by remember { mutableStateOf<String?>(null) }
+    var activePeer by remember { mutableStateOf<Profile?>(null) }
+    var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var draft by remember { mutableStateOf("") }
+    var chatNotice by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     fun saveSession(result: ApiResult) {
+        val json = result.json
+        val uid = json.optJSONObject("user")?.optString("id").orEmpty()
         val editor = prefs.edit()
-        result.accessToken?.let { editor.putString("access_token", it) }
-        result.refreshToken?.let { editor.putString("refresh_token", it) }
+        json.optString("access_token").takeIf { it.isNotBlank() }?.let { editor.putString("access_token", it) }
+        json.optString("refresh_token").takeIf { it.isNotBlank() }?.let { editor.putString("refresh_token", it) }
+        if (uid.isNotBlank()) { editor.putString("user_id", uid); userId = uid }
         editor.apply()
-        token = result.accessToken
+        token = json.optString("access_token").takeIf { it.isNotBlank() }
+    }
+
+    fun loadProfiles(currentToken: String, currentId: String) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                apiRequest("GET", "/profiles?select=id,email,username,display_name&order=display_name.asc&limit=100", currentToken)
+            }
+            if (result.ok) profiles = parseProfiles(result.raw).filter { it.id != currentId }
+            else notice = result.message
+        }
+    }
+
+    fun openConversation(peer: Profile) {
+        val currentToken = token ?: return
+        if (userId.isBlank()) { notice = "Не удалось определить ID аккаунта. Выйди и войди снова."; return }
+        val one = minOf(userId, peer.id)
+        val two = maxOf(userId, peer.id)
+        scope.launch {
+            busy = true
+            val existing = withContext(Dispatchers.IO) {
+                apiRequest("GET", "/conversations?select=id&participant_one=eq.$one&participant_two=eq.$two&limit=1", currentToken)
+            }
+            var conversationId = ""
+            if (existing.ok) {
+                val arr = runCatching { JSONArray(existing.raw) }.getOrElse { JSONArray() }
+                if (arr.length() > 0) conversationId = arr.getJSONObject(0).optString("id")
+            }
+            if (conversationId.isBlank()) {
+                val created = withContext(Dispatchers.IO) {
+                    apiRequest("POST", "/conversations", currentToken,
+                        JSONObject().put("participant_one", one).put("participant_two", two),
+                        "return=representation")
+                }
+                if (created.ok) {
+                    val arr = runCatching { JSONArray(created.raw) }.getOrElse { JSONArray() }
+                    if (arr.length() > 0) conversationId = arr.getJSONObject(0).optString("id")
+                } else chatNotice = created.message
+            }
+            busy = false
+            if (conversationId.isNotBlank()) {
+                activePeer = peer
+                activeChat = conversationId
+                loadMessages(conversationId, currentToken)
+            }
+        }
+    }
+
+    fun loadMessages(conversationId: String, currentToken: String) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                apiRequest("GET", "/messages?select=id,sender_id,body,created_at&conversation_id=eq.$conversationId&order=created_at.asc&limit=100", currentToken)
+            }
+            if (result.ok) messages = parseMessages(result.raw) else chatNotice = result.message
+        }
+    }
+
+    fun sendMessage() {
+        val currentToken = token ?: return
+        val conversationId = activeChat ?: return
+        val text = draft.trim()
+        if (text.isEmpty() || userId.isBlank()) return
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                apiRequest("POST", "/messages", currentToken,
+                    JSONObject().put("conversation_id", conversationId).put("sender_id", userId).put("body", text),
+                    "return=minimal")
+            }
+            if (result.ok) {
+                draft = ""
+                loadMessages(conversationId, currentToken)
+            } else chatNotice = result.message
+        }
+    }
+
+    LaunchedEffect(token) {
+        val current = token ?: return@LaunchedEffect
+        if (userId.isBlank()) {
+            val who = withContext(Dispatchers.IO) { apiRequest("GET", "/auth/v1/user", current) }
+            if (who.ok) {
+                userId = who.json.optString("id")
+                prefs.edit().putString("user_id", userId).apply()
+            }
+        }
+        if (userId.isNotBlank()) loadProfiles(current, userId)
     }
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Purple, background = Page, surface = Color.White)) {
         Surface(Modifier.fillMaxSize(), color = Page) {
             if (token != null) {
-                Column(
-                    Modifier.fillMaxSize().padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(Modifier.size(82.dp).background(Purple, RoundedCornerShape(26.dp)), contentAlignment = Alignment.Center) {
-                        Text("X", color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Black)
-                    }
-                    Spacer(Modifier.height(20.dp))
-                    Text("XakaMeseg", color = Ink, fontSize = 29.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(8.dp))
-                    Text("Ты вошёл в аккаунт", color = Muted)
-                    Spacer(Modifier.height(28.dp))
-                    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
-                        Column(Modifier.padding(22.dp)) {
-                            Text("Чаты скоро появятся", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(8.dp))
-                            Text("Авторизация работает. Следующий этап — профили, поиск пользователей и личные переписки.", color = Muted)
+                if (activeChat != null && activePeer != null) {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(
+                            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = { activeChat = null; activePeer = null; chatNotice = "" }) { Text("‹ Назад") }
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(activePeer!!.title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                Text(activePeer!!.username.takeIf { it.isNotBlank() }?.let { "@$it" } ?: activePeer!!.email, color = Muted, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = { activeChat?.let { loadMessages(it, token!!) } }) { Text("Обновить") }
+                        }
+                        if (chatNotice.isNotBlank()) Text(chatNotice, color = Color(0xFFB3261E), modifier = Modifier.padding(horizontal = 16.dp))
+                        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            items(messages, key = { it.id }) { message ->
+                                val mine = message.senderId == userId
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                                    Surface(
+                                        color = if (mine) Color(0xFFE9DFFF) else Color.White,
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier.padding(vertical = 4.dp).widthIn(max = 300.dp)
+                                    ) { Text(message.body, color = Ink, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) }
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().background(Color.White).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = draft, onValueChange = { draft = it.take(10000) },
+                                modifier = Modifier.weight(1f), placeholder = { Text("Сообщение…") },
+                                shape = RoundedCornerShape(18.dp), maxLines = 4
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Button(onClick = { sendMessage() }, enabled = draft.isNotBlank()) { Text("➤") }
                         }
                     }
-                    Spacer(Modifier.height(20.dp))
-                    OutlinedButton(onClick = {
-                        prefs.edit().remove("access_token").remove("refresh_token").apply()
-                        token = null
-                        password = ""
-                        confirmPassword = ""
-                        code = ""
-                        awaitingCode = false
-                        notice = "Создай аккаунт или войди в существующий"
-                    }) { Text("Выйти") }
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(
+                            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("XakaMeseg", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                                Text("Личные сообщения", color = Muted, fontSize = 13.sp)
+                            }
+                            TextButton(onClick = {
+                                prefs.edit().clear().apply()
+                                token = null; userId = ""; profiles = emptyList()
+                                activeChat = null; password = ""; confirmPassword = ""
+                                notice = "Создай аккаунт или войди в существующий"
+                            }) { Text("Выйти") }
+                        }
+                        OutlinedTextField(
+                            value = search, onValueChange = { search = it },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            placeholder = { Text("Поиск пользователей") },
+                            singleLine = true, shape = RoundedCornerShape(16.dp)
+                        )
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Пользователи", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { token?.let { loadProfiles(it, userId) } }) { Text("Обновить") }
+                        }
+                        if (profiles.isEmpty()) {
+                            Column(Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Text("Пока здесь пусто", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                                Spacer(Modifier.height(6.dp))
+                                Text("Когда появятся другие аккаунты, их можно будет найти здесь.", color = Muted)
+                            }
+                        } else {
+                            LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                items(profiles.filter { p ->
+                                    val q = search.trim().lowercase()
+                                    q.isBlank() || p.title.lowercase().contains(q) || p.username.lowercase().contains(q) || p.email.lowercase().contains(q)
+                                }, key = { it.id }) { profile ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 5.dp).background(Color.White, RoundedCornerShape(18.dp))
+                                            .clickable(enabled = !busy) { openConversation(profile) }.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(Modifier.size(46.dp).background(Color(0xFFE9DFFF), CircleShape), contentAlignment = Alignment.Center) {
+                                            Text(profile.title.take(1).uppercase(), color = Purple, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(profile.title, color = Ink, fontWeight = FontWeight.SemiBold)
+                                            Text(profile.username.takeIf { it.isNotBlank() }?.let { "@$it" } ?: profile.email, color = Muted, fontSize = 12.sp)
+                                        }
+                                        Text("Написать  ›", color = Purple, fontSize = 13.sp)
+                                    }
+                                }
+                            }
+                        }
+                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Purple)
+                    }
                 }
             } else {
                 Column(
@@ -166,165 +347,64 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                         Column(Modifier.padding(22.dp)) {
                             if (!awaitingCode) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(
-                                        selected = isRegister,
-                                        onClick = { isRegister = true; notice = "Создай новый аккаунт по email"; password = ""; confirmPassword = "" },
-                                        label = { Text("Регистрация") },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    FilterChip(
-                                        selected = !isRegister,
-                                        onClick = { isRegister = false; notice = "Войди в свой аккаунт"; password = ""; confirmPassword = "" },
-                                        label = { Text("Вход") },
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    FilterChip(selected = isRegister, onClick = { isRegister = true; notice = "Создай новый аккаунт по email"; password = ""; confirmPassword = "" }, label = { Text("Регистрация") }, modifier = Modifier.weight(1f))
+                                    FilterChip(selected = !isRegister, onClick = { isRegister = false; notice = "Войди в свой аккаунт"; password = ""; confirmPassword = "" }, label = { Text("Вход") }, modifier = Modifier.weight(1f))
                                 }
                             }
                             Spacer(Modifier.height(12.dp))
-                            Text(
-                                when {
-                                    awaitingCode -> "Подтверди email"
-                                    isRegister -> "Создать аккаунт"
-                                    else -> "С возвращением"
-                                },
-                                color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold
-                            )
+                            Text(if (awaitingCode) "Подтверди email" else if (isRegister) "Создать аккаунт" else "С возвращением", color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(7.dp))
                             Text(notice, color = Muted, fontSize = 14.sp)
                             Spacer(Modifier.height(18.dp))
-                            OutlinedTextField(
-                                value = email,
-                                onValueChange = { email = it.trim().take(254) },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Электронная почта") },
-                                singleLine = true,
-                                enabled = !busy && !awaitingCode,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                                shape = RoundedCornerShape(14.dp)
-                            )
+                            OutlinedTextField(value = email, onValueChange = { email = it.trim().take(254) }, modifier = Modifier.fillMaxWidth(), label = { Text("Электронная почта") }, singleLine = true, enabled = !busy && !awaitingCode, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), shape = RoundedCornerShape(14.dp))
                             if (!awaitingCode) {
                                 Spacer(Modifier.height(12.dp))
-                                OutlinedTextField(
-                                    value = password,
-                                    onValueChange = { password = it.take(128) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    label = { Text("Пароль") },
-                                    singleLine = true,
-                                    enabled = !busy,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                    shape = RoundedCornerShape(14.dp)
-                                )
+                                OutlinedTextField(value = password, onValueChange = { password = it.take(128) }, modifier = Modifier.fillMaxWidth(), label = { Text("Пароль") }, singleLine = true, enabled = !busy, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), shape = RoundedCornerShape(14.dp))
                                 if (isRegister) {
                                     Spacer(Modifier.height(12.dp))
-                                    OutlinedTextField(
-                                        value = confirmPassword,
-                                        onValueChange = { confirmPassword = it.take(128) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        label = { Text("Повтори пароль") },
-                                        singleLine = true,
-                                        enabled = !busy,
-                                        visualTransformation = PasswordVisualTransformation(),
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                        shape = RoundedCornerShape(14.dp)
-                                    )
+                                    OutlinedTextField(value = confirmPassword, onValueChange = { confirmPassword = it.take(128) }, modifier = Modifier.fillMaxWidth(), label = { Text("Повтори пароль") }, singleLine = true, enabled = !busy, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), shape = RoundedCornerShape(14.dp))
                                 }
                             } else {
                                 Spacer(Modifier.height(12.dp))
-                                OutlinedTextField(
-                                    value = code,
-                                    onValueChange = { code = it.filter(Char::isDigit).take(8) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    label = { Text("Код из письма") },
-                                    singleLine = true,
-                                    enabled = !busy,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    shape = RoundedCornerShape(14.dp)
-                                )
+                                OutlinedTextField(value = code, onValueChange = { code = it.filter(Char::isDigit).take(8) }, modifier = Modifier.fillMaxWidth(), label = { Text("Код из письма") }, singleLine = true, enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp))
                             }
                             Spacer(Modifier.height(18.dp))
-                            val canSubmit = !busy && if (awaitingCode) {
-                                code.length in 6..8
-                            } else {
-                                email.contains("@") && email.substringAfter("@").contains(".") &&
-                                    password.length >= 8 && (!isRegister || confirmPassword == password)
-                            }
+                            val canSubmit = !busy && if (awaitingCode) code.length in 6..8 else email.contains("@") && email.substringAfter("@").contains(".") && password.length >= 8 && (!isRegister || confirmPassword == password)
                             Button(
                                 enabled = canSubmit,
                                 onClick = {
                                     busy = true
-                                    notice = when {
-                                        awaitingCode -> "Проверяем код…"
-                                        isRegister -> "Создаём аккаунт и отправляем письмо…"
-                                        else -> "Выполняем вход…"
-                                    }
+                                    notice = if (awaitingCode) "Проверяем код…" else if (isRegister) "Создаём аккаунт и отправляем письмо…" else "Выполняем вход…"
                                     scope.launch {
                                         val result = withContext(Dispatchers.IO) {
                                             when {
-                                                awaitingCode -> supabaseRequest(
-                                                    "/auth/v1/verify",
-                                                    JSONObject().put("email", email.trim()).put("token", code.trim()).put("type", "signup")
-                                                )
-                                                isRegister -> supabaseRequest(
-                                                    "/auth/v1/signup",
-                                                    JSONObject().put("email", email.trim()).put("password", password)
-                                                )
-                                                else -> supabaseRequest(
-                                                    "/auth/v1/token?grant_type=password",
-                                                    JSONObject().put("email", email.trim()).put("password", password)
-                                                )
+                                                awaitingCode -> apiRequest("POST", "/auth/v1/verify", body = JSONObject().put("email", email.trim()).put("token", code.trim()).put("type", "signup"))
+                                                isRegister -> apiRequest("POST", "/auth/v1/signup", body = JSONObject().put("email", email.trim()).put("password", password))
+                                                else -> apiRequest("POST", "/auth/v1/token?grant_type=password", body = JSONObject().put("email", email.trim()).put("password", password))
                                             }
                                         }
                                         busy = false
-                                        if (!result.ok) {
-                                            notice = result.message
-                                        } else if (awaitingCode) {
-                                            if (result.accessToken != null) {
-                                                saveSession(result)
-                                            } else {
-                                                notice = "Email подтверждён, но сервер не вернул сессию. Попробуй войти."
-                                                awaitingCode = false
-                                                isRegister = false
-                                            }
+                                        if (!result.ok) notice = result.message
+                                        else if (awaitingCode) {
+                                            if (result.json.optString("access_token").isNotBlank()) saveSession(result)
+                                            else { notice = "Email подтверждён. Теперь войди с паролем."; awaitingCode = false; isRegister = false }
                                         } else if (isRegister) {
-                                            if (result.accessToken != null) {
-                                                saveSession(result)
-                                            } else {
-                                                awaitingCode = true
-                                                code = ""
-                                                notice = "Код подтверждения отправлен на ${email.trim()}. Введи его ниже."
-                                            }
-                                        } else if (result.accessToken != null) {
-                                            saveSession(result)
-                                        } else {
-                                            notice = "Сервер не вернул токен входа. Попробуй ещё раз."
-                                        }
+                                            if (result.json.optString("access_token").isNotBlank()) saveSession(result)
+                                            else { awaitingCode = true; code = ""; notice = "Код подтверждения отправлен на ${email.trim()}. Введи его ниже." }
+                                        } else if (result.json.optString("access_token").isNotBlank()) saveSession(result)
+                                        else notice = "Сервер не вернул токен входа. Попробуй ещё раз."
                                     }
                                 },
-                                modifier = Modifier.fillMaxWidth().height(52.dp),
-                                shape = RoundedCornerShape(14.dp)
+                                modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)
                             ) {
                                 if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                                else Text(
-                                    when {
-                                        awaitingCode -> "Подтвердить email"
-                                        isRegister -> "Зарегистрироваться"
-                                        else -> "Войти"
-                                    },
-                                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold
-                                )
+                                else Text(if (awaitingCode) "Подтвердить email" else if (isRegister) "Зарегистрироваться" else "Войти", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             }
-                            if (awaitingCode) {
-                                TextButton(
-                                    onClick = { awaitingCode = false; code = ""; notice = "Проверь адрес и попробуй снова" },
-                                    enabled = !busy,
-                                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                                ) { Text("Изменить email") }
-                            }
+                            if (awaitingCode) TextButton(onClick = { awaitingCode = false; code = ""; notice = "Проверь адрес и попробуй снова" }, enabled = !busy, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Изменить email") }
                         }
                     }
                     Spacer(Modifier.height(22.dp))
-                    Text("Xaka • версия 0.3.0", color = Muted, fontSize = 12.sp)
+                    Text("Xaka • версия 0.4.0", color = Muted, fontSize = 12.sp)
                 }
             }
         }
