@@ -339,6 +339,22 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
                         TextButton(onClick = { profileScreen = false }) { Text("‹ Назад") }
                         Text("Мой профиль", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Text("Баланс: ✦ " + walletBalance + " XakaCoin", color = Purple, fontWeight = FontWeight.Bold)
+                        Button(onClick = { profileScreen = false; nftShopScreen = true; token?.let { loadNftShop(it) } }, modifier = Modifier.fillMaxWidth()) { Text("🎁 Открыть XakaNFT Shop") }
+                        Spacer(Modifier.height(16.dp))
+                        Text("Моя NFT-коллекция", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        if (myNfts.isEmpty()) Text("Пока коллекция пуста — загляни в XakaNFT Shop.", color = Muted)
+                        else LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp), userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(myNfts.size) { index ->
+                                val nft = myNfts[index]
+                                Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                                    Column(Modifier.padding(7.dp)) {
+                                        AsyncImage(model = nft.imageUrl, imageLoader = nftImageLoader, contentDescription = nft.name, modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)))
+                                        Text(nft.name, color = Ink, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
                         Spacer(Modifier.height(16.dp))
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                             if (avatarUri != null) AsyncImage(model = avatarUri, contentDescription = "Выбранный аватар", modifier = Modifier.size(112.dp).clip(CircleShape).background(Color(0xFFE9DFFF), CircleShape))
@@ -446,6 +462,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                             TextButton(onClick = {
                                 profileScreen = true
                                 val current = token
+                                if (current != null && userId.isNotBlank()) loadMyNfts(current, userId)
                                 if (current != null && userId.isNotBlank()) {
                                     scope.launch {
                                         val mine = withContext(Dispatchers.IO) { apiRequest("GET", "/profiles?select=email,username,display_name,bio,avatar_url&id=eq.$userId&limit=1", current) }
@@ -463,6 +480,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                     }
                                 }
                             }) { Text("Профиль") }
+                            TextButton(onClick = { nftShopScreen = true; token?.let { loadNftShop(it) } }) { Text("NFT Shop") }
                             TextButton(onClick = {
                                 prefs.edit().clear().apply()
                                 token = null; userId = ""; profiles = emptyList()
