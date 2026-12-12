@@ -61,7 +61,7 @@ private fun apiRequest(method: String, path: String, token: String? = null, body
             connectTimeout = 15000
             readTimeout = 15000
             setRequestProperty("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            setRequestProperty("Authorization", "Bearer ${token ?: BuildConfig.SUPABASE_ANON_KEY}")
+            if (token != null) setRequestProperty("Authorization", "Bearer $token")
             setRequestProperty("Content-Type", "application/json")
             if (prefer != null) setRequestProperty("Prefer", prefer)
             if (body != null) doOutput = true
@@ -413,7 +413,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                         }
                     }
                     Spacer(Modifier.height(22.dp))
-                    Text("Xaka • версия 0.4.1", color = Muted, fontSize = 12.sp)
+                    Text("Xaka • версия 0.4.2", color = Muted, fontSize = 12.sp)
                 }
             }
         }
