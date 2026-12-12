@@ -133,6 +133,10 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     var busy by remember { mutableStateOf(false) }
     var profiles by remember { mutableStateOf<List<Profile>>(emptyList()) }
     var search by remember { mutableStateOf("") }
+    var profileScreen by remember { mutableStateOf(false) }
+    var myName by remember { mutableStateOf("") }
+    var myUsername by remember { mutableStateOf("") }
+    var myBio by remember { mutableStateOf("") }
     var activeChat by remember { mutableStateOf<String?>(null) }
     var activePeer by remember { mutableStateOf<Profile?>(null) }
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
@@ -240,7 +244,31 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     MaterialTheme(colorScheme = lightColorScheme(primary = Purple, background = Page, surface = Color.White)) {
         Surface(Modifier.fillMaxSize(), color = Page) {
             if (token != null) {
-                if (activeChat != null && activePeer != null) {
+                if (profileScreen) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+                        TextButton(onClick = { profileScreen = false }) { Text("‹ Назад") }
+                        Text("Мой профиль", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(16.dp))
+                        OutlinedTextField(myName, { myName = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Имя") }, singleLine = true)
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(myUsername, { myUsername = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' }.take(24) }, Modifier.fillMaxWidth(), label = { Text("Юзернейм без @") }, singleLine = true)
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(myBio, { myBio = it.take(160) }, Modifier.fillMaxWidth(), label = { Text("О себе") }, minLines = 3)
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = {
+                            val current = token ?: return@Button
+                            busy = true
+                            scope.launch {
+                                val saved = withContext(Dispatchers.IO) {
+                                    apiRequest("PATCH", "/profiles?id=eq.$userId", current, JSONObject().put("display_name", myName.trim()).put("username", myUsername.trim().ifBlank { JSONObject.NULL }).put("bio", myBio.trim()), "return=minimal")
+                                }
+                                busy = false
+                                notice = if (saved.ok) "Профиль сохранён" else saved.message
+                                if (saved.ok) { profileScreen = false; loadProfiles(current, userId) }
+                            }
+                        }, enabled = !busy && myName.isNotBlank() && (myUsername.isBlank() || myUsername.length >= 3), modifier = Modifier.fillMaxWidth()) { Text("Сохранить") }
+                    }
+                } else if (activeChat != null && activePeer != null) {
                     Column(Modifier.fillMaxSize()) {
                         Row(
                             Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 14.dp),
@@ -287,6 +315,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                 Text("XakaMeseg", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                                 Text("Личные сообщения", color = Muted, fontSize = 13.sp)
                             }
+                            TextButton(onClick = { profileScreen = true }) { Text("Профиль") }
                             TextButton(onClick = {
                                 prefs.edit().clear().apply()
                                 token = null; userId = ""; profiles = emptyList()
