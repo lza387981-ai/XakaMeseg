@@ -5,7 +5,7 @@ plugins {
 }
 
 val supabaseUrl = "https://qirmawhmpbthdancuqij.supabase.co"
-val supabaseAnonKey = providers.gradleProperty("SUPABASE_ANON_KEY").getOrElse("").trim()
+val supabaseAnonKey = "sb_publishable_tfQQtan0V6erF78kvCBlOg_pgzxjD9P"
 
 android {
     namespace = "com.xaka.meseg"
@@ -14,8 +14,8 @@ android {
         applicationId = "com.xaka.meseg"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4.1"
+        versionCode = 6
+        versionName = "0.4.2"
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
     }
