@@ -146,6 +146,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     var profiles by remember { mutableStateOf<List<Profile>>(emptyList()) }
     var search by remember { mutableStateOf("") }
     var profileScreen by remember { mutableStateOf(false) }
+    var settingsScreen by remember { mutableStateOf(false) }
     var nftShopScreen by remember { mutableStateOf(false) }
     var adminScreen by remember { mutableStateOf(false) }
     var isXakaAdmin by remember { mutableStateOf(false) }
@@ -184,10 +185,13 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
         token = json.optString("access_token").takeIf { it.isNotBlank() }
     }
 
-    fun loadProfiles(currentToken: String, currentId: String) {
+    fun loadProfiles(currentToken: String, currentId: String, query: String) {
+        val q = query.trim()
+        if (q.length < 2) { profiles = emptyList(); return }
         scope.launch {
+            val encoded = Uri.encode(q)
             val result = withContext(Dispatchers.IO) {
-                apiRequest("GET", "/profiles?select=id,email,username,display_name,avatar_url,bio,xaka_premium,premium_badge_url&order=display_name.asc&limit=100", currentToken)
+                apiRequest("GET", "/profiles?select=id,username,display_name,avatar_url,bio,xaka_premium,premium_badge_url&or=(username.ilike.*$encoded*,display_name.ilike.*$encoded*)&id=neq.$currentId&limit=30", currentToken)
             }
             if (result.ok) profiles = parseProfiles(result.raw).filter { it.id != currentId }
             else notice = result.message
@@ -304,10 +308,40 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                 prefs.edit().putString("user_id", userId).apply()
             }
         }
-        if (userId.isNotBlank()) { loadProfiles(current, userId); loadWallet(current, userId); loadNftShop(current); checkAdmin(current) }
+        if (userId.isNotBlank()) { loadWallet(current, userId); loadNftShop(current); checkAdmin(current) }
     }
 
-    MaterialTheme(colorScheme = lightColorScheme(primary = Purple, background = Page, surface = Color.White)) {
+    LaunchedEffect(search, token, userId) {
+        val q = search.trim()
+        if (q.length < 2) profiles = emptyList()
+        else {
+            kotlinx.coroutines.delay(350)
+            val current = token
+            if (current != null && userId.isNotBlank()) loadProfiles(current, userId, q)
+        }
+    }
+
+    fun openMyProfile() {
+        profileScreen = true
+        val current = token
+        if (current != null && userId.isNotBlank()) loadMyNfts(current, userId)
+        if (current != null && userId.isNotBlank()) scope.launch {
+            val mine = withContext(Dispatchers.IO) { apiRequest("GET", "/profiles?select=email,username,display_name,bio,avatar_url&id=eq.$userId&limit=1", current) }
+            if (mine.ok) {
+                val arr = runCatching { JSONArray(mine.raw) }.getOrElse { JSONArray() }
+                if (arr.length() > 0) {
+                    val item = arr.getJSONObject(0)
+                    myName = item.optString("display_name").takeUnless { it == "null" }.orEmpty()
+                    myUsername = item.optString("username").takeUnless { it == "null" }.orEmpty()
+                    myBio = item.optString("bio").takeUnless { it == "null" }.orEmpty()
+                    myAvatar = item.optString("avatar_url").takeUnless { it == "null" }.orEmpty()
+                    avatarUri = null
+                }
+            }
+        }
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF35B8F4), background = Color(0xFF192B37), surface = Color(0xFF203441))) {
         Surface(Modifier.fillMaxSize(), color = Page) {
             if (token != null) {
                 if (publicProfile != null) {
@@ -422,7 +456,26 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                 }
                             }
                         }
-                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Purple)
+                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xFF35B8F4))
+                        NavigationBar(containerColor = Color(0xFF1D303D), contentColor = Color.White) {
+                            NavigationBarItem(selected = true, onClick = { settingsScreen = false; profileScreen = false }, icon = { Text("▣") }, label = { Text("Чаты") }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF35B8F4), selectedTextColor = Color(0xFF35B8F4), indicatorColor = Color(0xFF28495A), unselectedIconColor = Color(0xFF9CB0BE), unselectedTextColor = Color(0xFF9CB0BE)) )
+                            NavigationBarItem(selected = settingsScreen, onClick = { settingsScreen = true; profileScreen = false }, icon = { Text("⚙") }, label = { Text("Настройки") }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF35B8F4), selectedTextColor = Color(0xFF35B8F4), indicatorColor = Color(0xFF28495A), unselectedIconColor = Color(0xFF9CB0BE), unselectedTextColor = Color(0xFF9CB0BE)) )
+                            NavigationBarItem(selected = profileScreen, onClick = { openMyProfile(); settingsScreen = false }, icon = { Text("●") }, label = { Text("Профиль") }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF35B8F4), selectedTextColor = Color(0xFF35B8F4), indicatorColor = Color(0xFF28495A), unselectedIconColor = Color(0xFF9CB0BE), unselectedTextColor = Color(0xFF9CB0BE)) )
+                        }
+                    }
+                } else if (settingsScreen) {
+                    Column(Modifier.fillMaxSize().background(Color(0xFF192B37)).verticalScroll(rememberScrollState()).padding(20.dp)) {
+                        Text("Настройки", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(18.dp))
+                        Button(onClick = { settingsScreen = false; nftShopScreen = true; token?.let { loadNftShop(it) } }, modifier = Modifier.fillMaxWidth()) { Text("🎁 XakaNFT Shop") }
+                        if (isXakaAdmin) Button(onClick = { settingsScreen = false; adminScreen = true }, modifier = Modifier.fillMaxWidth()) { Text("⚙ Xaka Admin") }
+                        OutlinedButton(onClick = {
+                            prefs.edit().clear().apply()
+                            token = null; userId = ""; profiles = emptyList(); search = ""
+                            activeChat = null; password = ""; confirmPassword = ""
+                            settingsScreen = false
+                            notice = "Создай аккаунт или войди в существующий"
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Выйти из аккаунта") }
                     }
                 } else if (profileScreen) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
@@ -541,68 +594,48 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                 } else {
                     Column(Modifier.fillMaxSize()) {
                         Row(
-                            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 18.dp),
+                            Modifier.fillMaxWidth().background(Color(0xFF1D303D)).padding(horizontal = 20.dp, vertical = 18.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("XakaMeseg", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                                Text("Личные сообщения", color = Muted, fontSize = 13.sp)
+                            Box(Modifier.size(42.dp).background(Color(0xFF159FD8), CircleShape), contentAlignment = Alignment.Center) {
+                                Text("X", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Black)
                             }
-                            TextButton(onClick = {
-                                profileScreen = true
-                                val current = token
-                                if (current != null && userId.isNotBlank()) loadMyNfts(current, userId)
-                                if (current != null && userId.isNotBlank()) {
-                                    scope.launch {
-                                        val mine = withContext(Dispatchers.IO) { apiRequest("GET", "/profiles?select=email,username,display_name,bio,avatar_url&id=eq.$userId&limit=1", current) }
-                                        if (mine.ok) {
-                                            val arr = runCatching { JSONArray(mine.raw) }.getOrElse { JSONArray() }
-                                            if (arr.length() > 0) {
-                                                val item = arr.getJSONObject(0)
-                                                myName = item.optString("display_name").takeUnless { it == "null" }.orEmpty()
-                                                myUsername = item.optString("username").takeUnless { it == "null" }.orEmpty()
-                                                myBio = item.optString("bio").takeUnless { it == "null" }.orEmpty()
-                                                myAvatar = item.optString("avatar_url").takeUnless { it == "null" }.orEmpty()
-                                                avatarUri = null
-                                            }
-                                        }
-                                    }
-                                }
-                            }) { Text("Профиль") }
-                            TextButton(onClick = { nftShopScreen = true; token?.let { loadNftShop(it) } }) { Text("NFT Shop") }
-                            if (isXakaAdmin) TextButton(onClick = { adminScreen = true }) { Text("⚙ Admin") }
-                            TextButton(onClick = {
-                                prefs.edit().clear().apply()
-                                token = null; userId = ""; profiles = emptyList()
-                                activeChat = null; password = ""; confirmPassword = ""
-                                notice = "Создай аккаунт или войди в существующий"
-                            }) { Text("Выйти") }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("XakaMeseg", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                                Text("Личные сообщения", color = Color(0xFF9CB0BE), fontSize = 13.sp)
+                            }
+                            TextButton(onClick = { nftShopScreen = true; token?.let { loadNftShop(it) } }) { Text("✦", color = Color(0xFF35B8F4), fontSize = 22.sp) }
                         }
                         OutlinedTextField(
                             value = search, onValueChange = { search = it },
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                            placeholder = { Text("Поиск пользователей") },
-                            singleLine = true, shape = RoundedCornerShape(16.dp)
+                            placeholder = { Text("Поиск людей по имени или @username", color = Color(0xFF91A5B4)) },
+                            singleLine = true, shape = RoundedCornerShape(24.dp),
+                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White, focusedBorderColor = Color(0xFF35B8F4), unfocusedBorderColor = Color(0xFF314956), cursorColor = Color(0xFF35B8F4), focusedContainerColor = Color(0xFF243947), unfocusedContainerColor = Color(0xFF243947))
                         )
                         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Пользователи", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Text(if (search.trim().length >= 2) "Результаты поиска" else "Чаты", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                             Spacer(Modifier.weight(1f))
-                            TextButton(onClick = { token?.let { loadProfiles(it, userId) } }) { Text("Обновить") }
+                            if (search.trim().length >= 2) TextButton(onClick = { token?.let { loadProfiles(it, userId, search) } }) { Text("Обновить", color = Color(0xFF35B8F4)) }
                         }
-                        if (profiles.isEmpty()) {
+                        if (search.trim().length < 2) {
                             Column(Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                Text("Пока здесь пусто", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                                Text("Найди собеседника", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 19.sp)
                                 Spacer(Modifier.height(6.dp))
-                                Text("Когда появятся другие аккаунты, их можно будет найти здесь.", color = Muted)
+                                Text("Пользователи появятся здесь только после поиска.", color = Color(0xFF91A5B4))
+                            }
+                        } else if (profiles.isEmpty()) {
+                            Column(Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Text("Ничего не найдено", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                                Spacer(Modifier.height(6.dp))
+                                Text("Проверь написание имени или @username.", color = Color(0xFF91A5B4))
                             }
                         } else {
                             LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                items(profiles.filter { p ->
-                                    val q = search.trim().lowercase()
-                                    q.isBlank() || p.title.lowercase().contains(q) || p.username.lowercase().contains(q) || p.email.lowercase().contains(q)
-                                }, key = { it.id }) { profile ->
+                                items(profiles, key = { it.id }) { profile ->
                                     Row(
-                                        Modifier.fillMaxWidth().padding(vertical = 5.dp).background(Color.White, RoundedCornerShape(18.dp))
+                                        Modifier.fillMaxWidth().padding(vertical = 5.dp).background(Color(0xFF203441), RoundedCornerShape(18.dp))
                                             .clickable(enabled = !busy) { openConversation(profile) }.padding(14.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -620,7 +653,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                             Text(profile.username.takeIf { it.isNotBlank() }?.let { "@$it" } ?: profile.email, color = Muted, fontSize = 12.sp)
                                             if (profile.bio.isNotBlank()) Text(profile.bio, color = Muted, fontSize = 11.sp, maxLines = 1)
                                         }
-                                        Text("Написать  ›", color = Purple, fontSize = 13.sp)
+                                        Text("Написать  ›", color = Color(0xFF35B8F4), fontSize = 13.sp)
                                     }
                                 }
                             }
