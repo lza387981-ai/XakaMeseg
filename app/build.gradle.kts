@@ -3,6 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val supabaseUrl = providers.gradleProperty("SUPABASE_URL").getOrElse("").trimEnd('/')
+val supabaseAnonKey = providers.gradleProperty("SUPABASE_ANON_KEY").getOrElse("")
+
 android {
     namespace = "com.xaka.meseg"
     compileSdk = 35
@@ -10,10 +14,10 @@ android {
         applicationId = "com.xaka.meseg"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
-        buildConfigField("String", "SUPABASE_URL", "\"\${providers.gradleProperty("SUPABASE_URL").getOrElse("").trimEnd('/')}\"")
-        buildConfigField("String", "SUPABASE_ANON_KEY", "\"\${providers.gradleProperty("SUPABASE_ANON_KEY").getOrElse("")}\"")
+        versionCode = 3
+        versionName = "0.3.0"
+        buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
+        buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
@@ -22,6 +26,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 }
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.10.0")
