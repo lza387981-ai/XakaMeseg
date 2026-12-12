@@ -645,6 +645,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                     }
                 } else {
                     Column(Modifier.fillMaxSize()) {
+                      Column(Modifier.weight(1f)) {
                         Row(
                             Modifier.fillMaxWidth().statusBarsPadding().background(Color(0xFF1D303D)).padding(horizontal = 20.dp, vertical = 18.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -711,6 +712,34 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                             }
                         }
                         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Purple)
+                      }
+                      NavigationBar(
+                          modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                          containerColor = Color(0xFF1D303D),
+                          contentColor = Color.White
+                      ) {
+                          NavigationBarItem(
+                              selected = true,
+                              onClick = { settingsScreen = false; profileScreen = false; nftShopScreen = false; viewingMyNfts = false; publicProfile = null; activeChat = null },
+                              icon = { Text("▣") },
+                              label = { Text("Чаты") },
+                              colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF35B8F4), selectedTextColor = Color(0xFF35B8F4), indicatorColor = Color(0xFF28495A), unselectedIconColor = Color(0xFF9CB0BE), unselectedTextColor = Color(0xFF9CB0BE))
+                          )
+                          NavigationBarItem(
+                              selected = settingsScreen,
+                              onClick = { settingsScreen = true; profileScreen = false; nftShopScreen = false; viewingMyNfts = false; activeChat = null },
+                              icon = { Text("⚙") },
+                              label = { Text("Настройки") },
+                              colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF35B8F4), selectedTextColor = Color(0xFF35B8F4), indicatorColor = Color(0xFF28495A), unselectedIconColor = Color(0xFF9CB0BE), unselectedTextColor = Color(0xFF9CB0BE))
+                          )
+                          NavigationBarItem(
+                              selected = profileScreen,
+                              onClick = { openMyProfile(); settingsScreen = false; nftShopScreen = false; viewingMyNfts = false; activeChat = null },
+                              icon = { Text("●") },
+                              label = { Text("Профиль") },
+                              colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF35B8F4), selectedTextColor = Color(0xFF35B8F4), indicatorColor = Color(0xFF28495A), unselectedIconColor = Color(0xFF9CB0BE), unselectedTextColor = Color(0xFF9CB0BE))
+                          )
+                      }
                     }
                 }
             } else {
