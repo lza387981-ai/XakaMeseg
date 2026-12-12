@@ -86,8 +86,15 @@ private fun apiRequest(method: String, path: String, token: String? = null, body
             }
             ApiResult(false, friendly, response)
         }
-    } catch (_: Exception) {
-        ApiResult(false, "Не удалось подключиться. Проверь интернет и настройки Supabase.")
+    } catch (e: Exception) {
+        val reason = when (e) {
+            is java.net.UnknownHostException -> "Не найден сервер Supabase (DNS)."
+            is java.net.SocketTimeoutException -> "Сервер Supabase не ответил за 15 секунд."
+            is javax.net.ssl.SSLException -> "Ошибка защищённого HTTPS-соединения."
+            is java.net.MalformedURLException -> "Неверный адрес Supabase в настройках сборки."
+            else -> "Сетевая ошибка: ${e.javaClass.simpleName}."
+        }
+        ApiResult(false, "$reason Проверь интернет и адрес Supabase.")
     }
 }
 
@@ -406,7 +413,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                         }
                     }
                     Spacer(Modifier.height(22.dp))
-                    Text("Xaka • версия 0.4.0", color = Muted, fontSize = 12.sp)
+                    Text("Xaka • версия 0.4.1", color = Muted, fontSize = 12.sp)
                 }
             }
         }
