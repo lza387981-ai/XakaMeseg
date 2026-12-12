@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -258,7 +259,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                         Text("Мой профиль", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(16.dp))
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                            if (avatarUri != null) AsyncImage(model = avatarUri, contentDescription = "Выбранный аватар", modifier = Modifier.size(112.dp).background(Color(0xFFE9DFFF), CircleShape))
+                            if (avatarUri != null) AsyncImage(model = avatarUri, contentDescription = "Выбранный аватар", modifier = Modifier.size(112.dp).clip(CircleShape).background(Color(0xFFE9DFFF), CircleShape))
                             else if (myAvatar.startsWith("https://")) AsyncImage(model = myAvatar, contentDescription = "Мой аватар", modifier = Modifier.size(112.dp).background(Color(0xFFE9DFFF), CircleShape))
                             else Box(Modifier.size(112.dp).background(Color(0xFFE9DFFF), CircleShape), contentAlignment = Alignment.Center) { Text(myName.take(1).ifBlank { "X" }.uppercase(), color = Purple, fontSize = 38.sp, fontWeight = FontWeight.Bold) }
                             TextButton(onClick = { avatarPicker.launch("image/*") }, enabled = !busy) { Text("Выбрать фото из галереи") }
@@ -416,7 +417,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Box(Modifier.size(52.dp).background(Color(0xFFE9DFFF), CircleShape), contentAlignment = Alignment.Center) {
-                                            if (profile.avatarUrl.startsWith("https://")) AsyncImage(model = profile.avatarUrl, contentDescription = "Аватар " + profile.title, modifier = Modifier.fillMaxSize())
+                                            if (profile.avatarUrl.startsWith("https://")) AsyncImage(model = profile.avatarUrl, contentDescription = "Аватар " + profile.title, modifier = Modifier.fillMaxSize().clip(CircleShape))
                                             else Text(profile.title.take(1).uppercase(), color = Purple, fontWeight = FontWeight.Bold, fontSize = 19.sp)
                                         }
                                         Spacer(Modifier.width(12.dp))
@@ -533,7 +534,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                         }
                     }
                     Spacer(Modifier.height(22.dp))
-                    Text("Xaka • версия 0.4.2", color = Muted, fontSize = 12.sp)
+                    Text("Xaka • версия 0.5.1", color = Muted, fontSize = 12.sp)
                 }
             }
         }
