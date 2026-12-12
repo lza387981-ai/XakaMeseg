@@ -295,7 +295,37 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     MaterialTheme(colorScheme = lightColorScheme(primary = Purple, background = Page, surface = Color.White)) {
         Surface(Modifier.fillMaxSize(), color = Page) {
             if (token != null) {
-                if (nftShopScreen) {
+                if (publicProfile != null) {
+                    val viewed = publicProfile!!
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+                        TextButton(onClick = { publicProfile = null }) { Text("‹ Назад") }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (viewed.avatarUrl.startsWith("https://")) AsyncImage(model = viewed.avatarUrl, imageLoader = nftImageLoader, contentDescription = "Аватар", modifier = Modifier.size(82.dp).clip(CircleShape))
+                            else Box(Modifier.size(82.dp).background(Color(0xFFE9DFFF), CircleShape), contentAlignment = Alignment.Center) { Text(viewed.title.take(1).uppercase(), color = Purple, fontSize = 30.sp) }
+                            Spacer(Modifier.width(14.dp))
+                            Column {
+                                Text(viewed.title, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                Text(viewed.username.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "", color = Muted)
+                                Text(viewed.bio, color = Muted)
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        Text("🎁 NFT-коллекция", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        if (publicNfts.isEmpty()) Text("Пока нет NFT", color = Muted, modifier = Modifier.padding(vertical = 18.dp))
+                        else LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.fillMaxWidth().heightIn(max = 900.dp), userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(publicNfts.size) { index ->
+                                val nft = publicNfts[index]
+                                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                                    Column(Modifier.padding(8.dp)) {
+                                        AsyncImage(model = nft.imageUrl, imageLoader = nftImageLoader, contentDescription = nft.name, modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
+                                        Text(nft.name, color = Ink, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                        Button(onClick = { publicProfile = null; openConversation(viewed) }, modifier = Modifier.fillMaxWidth()) { Text("Написать") }
+                    }
+                } else if (nftShopScreen) {
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = { nftShopScreen = false }) { Text("‹ Назад") }
@@ -516,13 +546,13 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                             .clickable(enabled = !busy) { openConversation(profile) }.padding(14.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Box(Modifier.size(52.dp).background(Color(0xFFE9DFFF), CircleShape), contentAlignment = Alignment.Center) {
-                                            if (profile.avatarUrl.startsWith("https://")) AsyncImage(model = profile.avatarUrl, contentDescription = "Аватар " + profile.title, modifier = Modifier.fillMaxSize().clip(CircleShape))
+                                        Box(Modifier.size(52.dp).background(Color(0xFFE9DFFF), CircleShape).clickable { publicProfile = profile; token?.let { loadPublicNfts(it, profile.id) } }, contentAlignment = Alignment.Center) {
+                                            if (profile.avatarUrl.startsWith("https://")) AsyncImage(model = profile.avatarUrl, imageLoader = nftImageLoader, contentDescription = "Аватар " + profile.title, modifier = Modifier.fillMaxSize().clip(CircleShape))
                                             else Text(profile.title.take(1).uppercase(), color = Purple, fontWeight = FontWeight.Bold, fontSize = 19.sp)
                                         }
                                         Spacer(Modifier.width(12.dp))
                                         Column(Modifier.weight(1f)) {
-                                            Text(profile.title, color = Ink, fontWeight = FontWeight.SemiBold)
+                                            Text(profile.title, color = Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { publicProfile = profile; token?.let { loadPublicNfts(it, profile.id) } })
                                             Text(profile.username.takeIf { it.isNotBlank() }?.let { "@$it" } ?: profile.email, color = Muted, fontSize = 12.sp)
                                             if (profile.bio.isNotBlank()) Text(profile.bio, color = Muted, fontSize = 11.sp, maxLines = 1)
                                         }
