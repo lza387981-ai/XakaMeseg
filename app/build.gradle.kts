@@ -4,8 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val supabaseUrl = providers.gradleProperty("SUPABASE_URL").getOrElse("").trimEnd('/')
-val supabaseAnonKey = providers.gradleProperty("SUPABASE_ANON_KEY").getOrElse("")
+val supabaseUrl = providers.gradleProperty("SUPABASE_URL").getOrElse("").trim().trimEnd('/')
+val supabaseAnonKey = providers.gradleProperty("SUPABASE_ANON_KEY").getOrElse("").trim()
 
 android {
     namespace = "com.xaka.meseg"
@@ -14,8 +14,8 @@ android {
         applicationId = "com.xaka.meseg"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.4.1"
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
     }
