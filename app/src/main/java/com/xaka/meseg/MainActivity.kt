@@ -148,6 +148,8 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     var profileScreen by remember { mutableStateOf(false) }
     var settingsScreen by remember { mutableStateOf(false) }
     var nftShopScreen by remember { mutableStateOf(false) }
+    var viewingMyNfts by remember { mutableStateOf(false) }
+    var myNftPage by remember { mutableIntStateOf(0) }
     var adminScreen by remember { mutableStateOf(false) }
     var isXakaAdmin by remember { mutableStateOf(false) }
     var adminUsername by remember { mutableStateOf("") }
@@ -351,7 +353,39 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF35B8F4), background = Color(0xFF192B37), surface = Color(0xFF203441))) {
         Surface(Modifier.fillMaxSize(), color = Page) {
             if (token != null) {
-                if (publicProfile != null) {
+                if (viewingMyNfts) {
+                    Column(Modifier.fillMaxSize().background(Page).statusBarsPadding().padding(16.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { viewingMyNfts = false }) { Text("‹ Назад") }
+                            Spacer(Modifier.weight(1f))
+                            Text("Моя NFT-коллекция", color = Ink, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                            Spacer(Modifier.weight(1f))
+                            Text((if (myNfts.isEmpty()) 0 else myNftPage + 1).toString() + "/" + myNfts.size, color = Muted)
+                        }
+                        if (myNfts.isEmpty()) {
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Text("Коллекция пока пуста", color = Muted)
+                            }
+                        } else {
+                            val pagerState = rememberPagerState(initialPage = myNftPage.coerceIn(0, myNfts.lastIndex), pageCount = { myNfts.size })
+                            LaunchedEffect(pagerState.currentPage) { myNftPage = pagerState.currentPage }
+                            HorizontalPager(state = pagerState, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
+                                val nft = myNfts[page]
+                                Column(Modifier.fillMaxSize().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                    AsyncImage(model = nft.imageUrl, imageLoader = nftImageLoader, contentDescription = nft.name, modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)))
+                                    Spacer(Modifier.height(20.dp))
+                                    Text(nft.name, color = Ink, fontWeight = FontWeight.Bold, fontSize = 25.sp)
+                                    Text("NFT из коллекции Xaka", color = Muted, modifier = Modifier.padding(top = 6.dp))
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { myNftPage = (myNftPage - 1).coerceAtLeast(0) }) { Text("‹ Назад") }
+                                Text("Свайпай для просмотра", color = Muted, fontSize = 13.sp)
+                                TextButton(onClick = { myNftPage = (myNftPage + 1).coerceAtMost(myNfts.lastIndex) }) { Text("Далее ›") }
+                            }
+                        }
+                    }
+                } else if (publicProfile != null) {
                     val viewed = publicProfile!!
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
                         TextButton(onClick = { publicProfile = null }) { Text("‹ Назад") }
@@ -470,11 +504,6 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                             }
                         }
                         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xFF35B8F4))
-                        NavigationBar(modifier = Modifier.navigationBarsPadding(), containerColor = Color(0xFF1D303D), contentColor = Color.White) {
-                            NavigationBarItem(selected = true, onClick = { settingsScreen = false; profileScreen = false }, icon = { Text("▣") }, label = { Text("Чаты") }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF35B8F4), selectedTextColor = Color(0xFF35B8F4), indicatorColor = Color(0xFF28495A), unselectedIconColor = Color(0xFF9CB0BE), unselectedTextColor = Color(0xFF9CB0BE)) )
-                            NavigationBarItem(selected = settingsScreen, onClick = { settingsScreen = true; profileScreen = false }, icon = { Text("⚙") }, label = { Text("Настройки") }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF35B8F4), selectedTextColor = Color(0xFF35B8F4), indicatorColor = Color(0xFF28495A), unselectedIconColor = Color(0xFF9CB0BE), unselectedTextColor = Color(0xFF9CB0BE)) )
-                            NavigationBarItem(selected = profileScreen, onClick = { openMyProfile(); settingsScreen = false }, icon = { Text("●") }, label = { Text("Профиль") }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF35B8F4), selectedTextColor = Color(0xFF35B8F4), indicatorColor = Color(0xFF28495A), unselectedIconColor = Color(0xFF9CB0BE), unselectedTextColor = Color(0xFF9CB0BE)) )
-                        }
                     }
                 } else if (settingsScreen) {
                     Column(Modifier.fillMaxSize().background(Color(0xFF192B37)).verticalScroll(rememberScrollState()).padding(20.dp)) {
@@ -504,13 +533,18 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                         Spacer(Modifier.height(16.dp))
                         Text("Моя NFT-коллекция", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                         if (myNfts.isEmpty()) Text(if (nftLoadError.isBlank()) "Пока коллекция пуста — загляни в XakaNFT Shop." else "Не удалось загрузить коллекцию: " + nftLoadError, color = Muted)
-                        else LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp), userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(myNfts.size) { index ->
-                                val nft = myNfts[index]
-                                Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                                    Column(Modifier.padding(7.dp)) {
-                                        AsyncImage(model = nft.imageUrl, imageLoader = nftImageLoader, contentDescription = nft.name, modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)))
-                                        Text(nft.name, color = Ink, fontWeight = FontWeight.Bold)
+                        else {
+                            TextButton(onClick = { myNftPage = 0; viewingMyNfts = true }, modifier = Modifier.fillMaxWidth()) {
+                                Text("👆 Нажми для просмотра коллекции (" + myNfts.size + ")", color = Color(0xFF159FD0), fontWeight = FontWeight.Bold)
+                            }
+                            LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.fillMaxWidth().heightIn(max = 250.dp), userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(myNfts.size) { index ->
+                                    val nft = myNfts[index]
+                                    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.clickable { myNftPage = index; viewingMyNfts = true }) {
+                                        Column(Modifier.padding(7.dp)) {
+                                            AsyncImage(model = nft.imageUrl, imageLoader = nftImageLoader, contentDescription = nft.name, modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)))
+                                            Text(nft.name, color = Ink, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
                             }
