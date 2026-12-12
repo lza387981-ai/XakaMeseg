@@ -147,6 +147,12 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     var search by remember { mutableStateOf("") }
     var profileScreen by remember { mutableStateOf(false) }
     var nftShopScreen by remember { mutableStateOf(false) }
+    var adminScreen by remember { mutableStateOf(false) }
+    var isXakaAdmin by remember { mutableStateOf(false) }
+    var adminUsername by remember { mutableStateOf("") }
+    var adminCoinAmount by remember { mutableStateOf("100") }
+    var adminBadgeUrl by remember { mutableStateOf("") }
+    var adminPremiumEnabled by remember { mutableStateOf(true) }
     var publicProfile by remember { mutableStateOf<Profile?>(null) }
     var nftItems by remember { mutableStateOf<List<NftItem>>(emptyList()) }
     var walletBalance by remember { mutableLongStateOf(0L) }
@@ -185,6 +191,13 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
             }
             if (result.ok) profiles = parseProfiles(result.raw).filter { it.id != currentId }
             else notice = result.message
+        }
+    }
+
+    fun checkAdmin(currentToken: String) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { apiRequest("POST", "/rpc/xaka_is_admin", currentToken, JSONObject()) }
+            isXakaAdmin = result.ok && result.raw.trim().equals("true", ignoreCase = true)
         }
     }
 
@@ -291,7 +304,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                 prefs.edit().putString("user_id", userId).apply()
             }
         }
-        if (userId.isNotBlank()) { loadProfiles(current, userId); loadWallet(current, userId); loadNftShop(current) }
+        if (userId.isNotBlank()) { loadProfiles(current, userId); loadWallet(current, userId); loadNftShop(current); checkAdmin(current) }
     }
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Purple, background = Page, surface = Color.White)) {
@@ -326,6 +339,46 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                             }
                         }
                         Button(onClick = { publicProfile = null; openConversation(viewed) }, modifier = Modifier.fillMaxWidth()) { Text("Написать") }
+                    }
+                } else if (adminScreen && isXakaAdmin) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+                        TextButton(onClick = { adminScreen = false }) { Text("‹ Назад") }
+                        Text("Xaka Admin", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Text("Администратор: @xaka", color = Purple, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(18.dp))
+                        OutlinedTextField(value = adminUsername, onValueChange = { adminUsername = it.trimStart().take(32) }, modifier = Modifier.fillMaxWidth(), label = { Text("Username пользователя") }, singleLine = true, shape = RoundedCornerShape(14.dp))
+                        OutlinedTextField(value = adminCoinAmount, onValueChange = { adminCoinAmount = it.filter(Char::isDigit).take(7) }, modifier = Modifier.fillMaxWidth(), label = { Text("Количество XakaCoin") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp))
+                        Button(onClick = {
+                            val current = token ?: return@Button
+                            val amount = adminCoinAmount.toLongOrNull()
+                            if (adminUsername.isBlank() || amount == null || amount !in 1..1_000_000) { notice = "Проверь username и сумму (1–1 000 000)."; return@Button }
+                            busy = true
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) { apiRequest("POST", "/rpc/xaka_admin_grant_coins", current, JSONObject().put("p_username", adminUsername.removePrefix("@")).put("p_amount", amount)) }
+                                busy = false
+                                notice = if (result.ok) "Начислено " + amount + " XakaCoin пользователю @" + adminUsername.removePrefix("@") + "." else result.message
+                            }
+                        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Выдать XakaCoin") }
+                        Divider(Modifier.padding(vertical = 18.dp))
+                        Text("XakaPremium", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(value = adminBadgeUrl, onValueChange = { adminBadgeUrl = it.take(500) }, modifier = Modifier.fillMaxWidth(), label = { Text("HTTPS-ссылка на значок (необязательно)") }, singleLine = true, shape = RoundedCornerShape(14.dp))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Выдать Premium", color = Ink)
+                            Spacer(Modifier.weight(1f))
+                            Switch(checked = adminPremiumEnabled, onCheckedChange = { adminPremiumEnabled = it })
+                        }
+                        Button(onClick = {
+                            val current = token ?: return@Button
+                            if (adminUsername.isBlank()) { notice = "Укажи username пользователя."; return@Button }
+                            if (adminBadgeUrl.isNotBlank() && !adminBadgeUrl.startsWith("https://")) { notice = "Ссылка должна начинаться с https://"; return@Button }
+                            busy = true
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) { apiRequest("POST", "/rpc/xaka_admin_set_premium", current, JSONObject().put("p_username", adminUsername.removePrefix("@")).put("p_enabled", adminPremiumEnabled).put("p_badge_url", adminBadgeUrl.ifBlank { JSONObject.NULL })) }
+                                busy = false
+                                notice = if (result.ok) (if (adminPremiumEnabled) "XakaPremium выдан пользователю @" else "XakaPremium снят у @") + adminUsername.removePrefix("@") + "." else result.message
+                            }
+                        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (adminPremiumEnabled) "Выдать XakaPremium" else "Снять XakaPremium") }
+                        if (notice.isNotBlank()) Text(notice, color = Muted, modifier = Modifier.padding(top = 12.dp))
                     }
                 } else if (nftShopScreen) {
                     Column(Modifier.fillMaxSize()) {
@@ -513,6 +566,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                 }
                             }) { Text("Профиль") }
                             TextButton(onClick = { nftShopScreen = true; token?.let { loadNftShop(it) } }) { Text("NFT Shop") }
+                            if (isXakaAdmin) TextButton(onClick = { adminScreen = true }) { Text("⚙ Admin") }
                             TextButton(onClick = {
                                 prefs.edit().clear().apply()
                                 token = null; userId = ""; profiles = emptyList()
