@@ -157,6 +157,10 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     var publicProfile by remember { mutableStateOf<Profile?>(null) }
     var nftItems by remember { mutableStateOf<List<NftItem>>(emptyList()) }
     var walletBalance by remember { mutableLongStateOf(0L) }
+    var walletLoadError by remember { mutableStateOf("") }
+    var nftLoadError by remember { mutableStateOf("") }
+    var myPremium by remember { mutableStateOf(false) }
+    var myPremiumBadgeUrl by remember { mutableStateOf("") }
     var myNfts by remember { mutableStateOf<List<NftItem>>(emptyList()) }
     var publicNfts by remember { mutableStateOf<List<NftItem>>(emptyList()) }
     var myName by remember { mutableStateOf("") }
@@ -208,13 +212,13 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     fun loadWallet(currentToken: String, ownerId: String) {
         scope.launch {
             val result = withContext(Dispatchers.IO) { apiRequest("GET", "/xaka_wallets?select=balance&user_id=eq." + ownerId + "&limit=1", currentToken) }
-            if (result.ok) { val arr = runCatching { JSONArray(result.raw) }.getOrElse { JSONArray() }; walletBalance = if (arr.length() > 0) arr.getJSONObject(0).optLong("balance") else 0L }
+            if (result.ok) { val arr = runCatching { JSONArray(result.raw) }.getOrElse { JSONArray() }; walletBalance = if (arr.length() > 0) arr.getJSONObject(0).optLong("balance") else 0L; walletLoadError = "" } else walletLoadError = result.message
         }
     }
     fun loadMyNfts(currentToken: String, ownerId: String, catalog: List<NftItem> = nftItems) {
         scope.launch {
             val result = withContext(Dispatchers.IO) { apiRequest("GET", "/xaka_nft_ownership?select=item_id&user_id=eq." + ownerId + "&order=purchased_at.desc", currentToken) }
-            if (result.ok) { val arr = runCatching { JSONArray(result.raw) }.getOrElse { JSONArray() }; myNfts = (0 until arr.length()).mapNotNull { i -> catalog.firstOrNull { it.id == arr.getJSONObject(i).optString("item_id") } } }
+            if (result.ok) { val arr = runCatching { JSONArray(result.raw) }.getOrElse { JSONArray() }; myNfts = (0 until arr.length()).mapNotNull { i -> catalog.firstOrNull { it.id == arr.getJSONObject(i).optString("item_id") } }; nftLoadError = "" } else nftLoadError = result.message
         }
     }
     fun loadNftShop(currentToken: String) {
@@ -224,8 +228,9 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                 val arr = runCatching { JSONArray(result.raw) }.getOrElse { JSONArray() }
                 val loadedItems = (0 until arr.length()).map { i -> val o = arr.getJSONObject(i); NftItem(o.optString("id"), o.optString("name"), o.optString("description"), o.optLong("price"), o.optString("image_url")) }
                 nftItems = loadedItems
+                nftLoadError = if (loadedItems.isEmpty()) "Каталог пока пуст." else ""
                 loadMyNfts(currentToken, userId, loadedItems)
-            } else notice = result.message
+            } else { nftLoadError = result.message; notice = result.message }
         }
     }
     fun loadPublicNfts(currentToken: String, ownerId: String) {
@@ -324,9 +329,9 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     fun openMyProfile() {
         profileScreen = true
         val current = token
-        if (current != null && userId.isNotBlank()) loadMyNfts(current, userId)
+        if (current != null && userId.isNotBlank()) { loadWallet(current, userId); loadNftShop(current) }
         if (current != null && userId.isNotBlank()) scope.launch {
-            val mine = withContext(Dispatchers.IO) { apiRequest("GET", "/profiles?select=email,username,display_name,bio,avatar_url&id=eq.$userId&limit=1", current) }
+            val mine = withContext(Dispatchers.IO) { apiRequest("GET", "/profiles?select=email,username,display_name,bio,avatar_url,xaka_premium,premium_badge_url&id=eq.$userId&limit=1", current) }
             if (mine.ok) {
                 val arr = runCatching { JSONArray(mine.raw) }.getOrElse { JSONArray() }
                 if (arr.length() > 0) {
@@ -335,6 +340,8 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                     myUsername = item.optString("username").takeUnless { it == "null" }.orEmpty()
                     myBio = item.optString("bio").takeUnless { it == "null" }.orEmpty()
                     myAvatar = item.optString("avatar_url").takeUnless { it == "null" }.orEmpty()
+                    myPremium = item.optBoolean("xaka_premium")
+                    myPremiumBadgeUrl = item.optString("premium_badge_url").takeUnless { it == "null" }.orEmpty()
                     avatarUri = null
                 }
             }
@@ -420,14 +427,20 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                     }
                 } else if (nftShopScreen) {
                     Column(Modifier.fillMaxSize()) {
-                        Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().statusBarsPadding().background(Color.White).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = { nftShopScreen = false }) { Text("‹ Назад") }
                             Text("XakaNFT Shop", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.weight(1f))
                             Text("✦ " + walletBalance + " XakaCoin", color = Purple, fontWeight = FontWeight.Bold)
                         }
                         Text("Коллекционные предметы", color = Muted, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
-                        LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.weight(1f).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (nftItems.isEmpty()) {
+                            Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Text(if (nftLoadError.isBlank()) "Загружаем XakaNFT…" else "Не удалось загрузить каталог", color = Ink, fontWeight = FontWeight.SemiBold)
+                                if (nftLoadError.isNotBlank()) Text(nftLoadError, color = Muted, modifier = Modifier.padding(top = 8.dp))
+                                TextButton(onClick = { token?.let { loadNftShop(it); loadWallet(it, userId) } }) { Text("Обновить") }
+                            }
+                        } else LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.weight(1f).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(nftItems.size) { index ->
                                 val nft = nftItems[index]
                                 Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
@@ -457,7 +470,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                             }
                         }
                         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xFF35B8F4))
-                        NavigationBar(containerColor = Color(0xFF1D303D), contentColor = Color.White) {
+                        NavigationBar(modifier = Modifier.navigationBarsPadding(), containerColor = Color(0xFF1D303D), contentColor = Color.White) {
                             NavigationBarItem(selected = true, onClick = { settingsScreen = false; profileScreen = false }, icon = { Text("▣") }, label = { Text("Чаты") }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF35B8F4), selectedTextColor = Color(0xFF35B8F4), indicatorColor = Color(0xFF28495A), unselectedIconColor = Color(0xFF9CB0BE), unselectedTextColor = Color(0xFF9CB0BE)) )
                             NavigationBarItem(selected = settingsScreen, onClick = { settingsScreen = true; profileScreen = false }, icon = { Text("⚙") }, label = { Text("Настройки") }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF35B8F4), selectedTextColor = Color(0xFF35B8F4), indicatorColor = Color(0xFF28495A), unselectedIconColor = Color(0xFF9CB0BE), unselectedTextColor = Color(0xFF9CB0BE)) )
                             NavigationBarItem(selected = profileScreen, onClick = { openMyProfile(); settingsScreen = false }, icon = { Text("●") }, label = { Text("Профиль") }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color(0xFF35B8F4), selectedTextColor = Color(0xFF35B8F4), indicatorColor = Color(0xFF28495A), unselectedIconColor = Color(0xFF9CB0BE), unselectedTextColor = Color(0xFF9CB0BE)) )
@@ -478,14 +491,19 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                         }, modifier = Modifier.fillMaxWidth()) { Text("Выйти из аккаунта") }
                     }
                 } else if (profileScreen) {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+                    Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
                         TextButton(onClick = { profileScreen = false }) { Text("‹ Назад") }
                         Text("Мой профиль", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        if (myPremium) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("XakaPremium ⭐", color = Purple, fontWeight = FontWeight.Bold)
+                            if (myPremiumBadgeUrl.startsWith("https://")) AsyncImage(model = myPremiumBadgeUrl, imageLoader = nftImageLoader, contentDescription = "Мой значок Premium", modifier = Modifier.padding(start = 6.dp).size(22.dp))
+                        }
                         Text("Баланс: ✦ " + walletBalance + " XakaCoin", color = Purple, fontWeight = FontWeight.Bold)
-                        Button(onClick = { profileScreen = false; nftShopScreen = true; token?.let { loadNftShop(it) } }, modifier = Modifier.fillMaxWidth()) { Text("🎁 Открыть XakaNFT Shop") }
+                        if (walletLoadError.isNotBlank()) Text(walletLoadError, color = Color(0xFFB3261E), fontSize = 12.sp)
+                        Button(onClick = { profileScreen = false; nftShopScreen = true; token?.let { loadWallet(it, userId); loadNftShop(it) } }, modifier = Modifier.fillMaxWidth()) { Text("🎁 Открыть XakaNFT Shop") }
                         Spacer(Modifier.height(16.dp))
                         Text("Моя NFT-коллекция", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                        if (myNfts.isEmpty()) Text("Пока коллекция пуста — загляни в XakaNFT Shop.", color = Muted)
+                        if (myNfts.isEmpty()) Text(if (nftLoadError.isBlank()) "Пока коллекция пуста — загляни в XakaNFT Shop." else "Не удалось загрузить коллекцию: " + nftLoadError, color = Muted)
                         else LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp), userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(myNfts.size) { index ->
                                 val nft = myNfts[index]
@@ -594,7 +612,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                 } else {
                     Column(Modifier.fillMaxSize()) {
                         Row(
-                            Modifier.fillMaxWidth().background(Color(0xFF1D303D)).padding(horizontal = 20.dp, vertical = 18.dp),
+                            Modifier.fillMaxWidth().statusBarsPadding().background(Color(0xFF1D303D)).padding(horizontal = 20.dp, vertical = 18.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(Modifier.size(42.dp).background(Color(0xFF159FD8), CircleShape), contentAlignment = Alignment.Center) {
