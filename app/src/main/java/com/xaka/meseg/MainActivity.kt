@@ -379,9 +379,9 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                 }
                             }
                             Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { myNftPage = (myNftPage - 1).coerceAtLeast(0) }) { Text("‹ Назад") }
+                                TextButton(onClick = { scope.launch { pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0)) } }) { Text("‹ Назад") }
                                 Text("Свайпай для просмотра", color = Muted, fontSize = 13.sp)
-                                TextButton(onClick = { myNftPage = (myNftPage + 1).coerceAtMost(myNfts.lastIndex) }) { Text("Далее ›") }
+                                TextButton(onClick = { scope.launch { pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(myNfts.lastIndex)) } }) { Text("Далее ›") }
                             }
                         }
                     }
