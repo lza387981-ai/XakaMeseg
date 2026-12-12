@@ -4,7 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val supabaseUrl = providers.gradleProperty("SUPABASE_URL").getOrElse("").trim().trimEnd('/')
+val supabaseUrl = "https://qirmawhmpbthdancuqij.supabase.co"
 val supabaseAnonKey = providers.gradleProperty("SUPABASE_ANON_KEY").getOrElse("").trim()
 
 android {
