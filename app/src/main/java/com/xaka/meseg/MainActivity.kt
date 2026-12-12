@@ -109,7 +109,7 @@ private fun apiRequest(method: String, path: String, token: String? = null, body
     }
 }
 
-private data class Profile(val id: String, val email: String, val username: String, val displayName: String, val avatarUrl: String = "", val bio: String = "") {
+private data class Profile(val id: String, val email: String, val username: String, val displayName: String, val avatarUrl: String = "", val bio: String = "", val premium: Boolean = false, val premiumBadgeUrl: String = "") {
     val title: String get() = displayName.ifBlank { username.ifBlank { email.substringBefore("@").ifBlank { "Пользователь" } } }
 }
 private data class ChatMessage(val id: String, val senderId: String, val body: String, val createdAt: String)
@@ -119,7 +119,7 @@ private fun parseProfiles(raw: String): List<Profile> = runCatching {
     val array = JSONArray(raw)
     (0 until array.length()).map { i ->
         val o = array.getJSONObject(i)
-        Profile(o.optString("id"), o.optString("email").takeUnless { it == "null" }.orEmpty(), o.optString("username").takeUnless { it == "null" }.orEmpty(), o.optString("display_name").takeUnless { it == "null" }.orEmpty(), o.optString("avatar_url").takeUnless { it == "null" }.orEmpty(), o.optString("bio").takeUnless { it == "null" }.orEmpty())
+        Profile(o.optString("id"), o.optString("email").takeUnless { it == "null" }.orEmpty(), o.optString("username").takeUnless { it == "null" }.orEmpty(), o.optString("display_name").takeUnless { it == "null" }.orEmpty(), o.optString("avatar_url").takeUnless { it == "null" }.orEmpty(), o.optString("bio").takeUnless { it == "null" }.orEmpty(), o.optBoolean("xaka_premium"), o.optString("premium_badge_url").takeUnless { it == "null" }.orEmpty())
     }
 }.getOrElse { emptyList() }
 
@@ -187,7 +187,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     fun loadProfiles(currentToken: String, currentId: String) {
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                apiRequest("GET", "/profiles?select=id,email,username,display_name,avatar_url,bio&order=display_name.asc&limit=100", currentToken)
+                apiRequest("GET", "/profiles?select=id,email,username,display_name,avatar_url,bio,xaka_premium,premium_badge_url&order=display_name.asc&limit=100", currentToken)
             }
             if (result.ok) profiles = parseProfiles(result.raw).filter { it.id != currentId }
             else notice = result.message
@@ -319,7 +319,11 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                             else Box(Modifier.size(82.dp).background(Color(0xFFE9DFFF), CircleShape), contentAlignment = Alignment.Center) { Text(viewed.title.take(1).uppercase(), color = Purple, fontSize = 30.sp) }
                             Spacer(Modifier.width(14.dp))
                             Column {
-                                Text(viewed.title, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(viewed.title, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                    if (viewed.premium) Text(" ⭐", color = Purple, fontWeight = FontWeight.Bold)
+                                    if (viewed.premiumBadgeUrl.startsWith("https://")) AsyncImage(model = viewed.premiumBadgeUrl, imageLoader = nftImageLoader, contentDescription = "Значок XakaPremium", modifier = Modifier.size(22.dp))
+                                }
                                 Text(viewed.username.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "", color = Muted)
                                 Text(viewed.bio, color = Muted)
                             }
@@ -608,7 +612,11 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                         }
                                         Spacer(Modifier.width(12.dp))
                                         Column(Modifier.weight(1f)) {
-                                            Text(profile.title, color = Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { publicProfile = profile; token?.let { loadPublicNfts(it, profile.id) } })
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(profile.title, color = Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { publicProfile = profile; token?.let { loadPublicNfts(it, profile.id) } })
+                                                if (profile.premium) Text(" ⭐", color = Purple, fontWeight = FontWeight.Bold)
+                                                if (profile.premiumBadgeUrl.startsWith("https://")) AsyncImage(model = profile.premiumBadgeUrl, imageLoader = nftImageLoader, contentDescription = "Значок Premium", modifier = Modifier.size(18.dp))
+                                            }
                                             Text(profile.username.takeIf { it.isNotBlank() }?.let { "@$it" } ?: profile.email, color = Muted, fontSize = 12.sp)
                                             if (profile.bio.isNotBlank()) Text(profile.bio, color = Muted, fontSize = 11.sp, maxLines = 1)
                                         }
