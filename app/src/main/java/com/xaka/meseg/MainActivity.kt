@@ -194,6 +194,12 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
             if (result.ok) { val arr = runCatching { JSONArray(result.raw) }.getOrElse { JSONArray() }; walletBalance = if (arr.length() > 0) arr.getJSONObject(0).optLong("balance") else 0L }
         }
     }
+    fun loadMyNfts(currentToken: String, ownerId: String) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { apiRequest("GET", "/xaka_nft_ownership?select=item_id&user_id=eq." + ownerId + "&order=purchased_at.desc", currentToken) }
+            if (result.ok) { val arr = runCatching { JSONArray(result.raw) }.getOrElse { JSONArray() }; myNfts = (0 until arr.length()).mapNotNull { i -> nftItems.firstOrNull { it.id == arr.getJSONObject(i).optString("item_id") } } }
+        }
+    }
     fun loadNftShop(currentToken: String) {
         scope.launch {
             val result = withContext(Dispatchers.IO) { apiRequest("GET", "/xaka_nft_items?select=id,name,description,price,image_url&active=eq.true&order=price.asc", currentToken) }
@@ -202,12 +208,6 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                 nftItems = (0 until arr.length()).map { i -> val o = arr.getJSONObject(i); NftItem(o.optString("id"), o.optString("name"), o.optString("description"), o.optLong("price"), o.optString("image_url")) }
                 loadMyNfts(currentToken, userId)
             } else notice = result.message
-        }
-    }
-    fun loadMyNfts(currentToken: String, ownerId: String) {
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { apiRequest("GET", "/xaka_nft_ownership?select=item_id&user_id=eq." + ownerId + "&order=purchased_at.desc", currentToken) }
-            if (result.ok) { val arr = runCatching { JSONArray(result.raw) }.getOrElse { JSONArray() }; myNfts = (0 until arr.length()).mapNotNull { i -> nftItems.firstOrNull { it.id == arr.getJSONObject(i).optString("item_id") } } }
         }
     }
     fun loadPublicNfts(currentToken: String, ownerId: String) {
