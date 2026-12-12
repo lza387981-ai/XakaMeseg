@@ -12,12 +12,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import coil.ImageLoader
+import coil.decode.SvgDecoder
 import coil.compose.AsyncImage
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,6 +40,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 
 private val Purple = Color(0xFF7651D6)
 private val Ink = Color(0xFF211B2D)
@@ -107,6 +112,7 @@ private data class Profile(val id: String, val email: String, val username: Stri
     val title: String get() = displayName.ifBlank { username.ifBlank { email.substringBefore("@").ifBlank { "Пользователь" } } }
 }
 private data class ChatMessage(val id: String, val senderId: String, val body: String, val createdAt: String)
+private data class NftItem(val id: String, val name: String, val description: String, val price: Long, val imageUrl: String)
 
 private fun parseProfiles(raw: String): List<Profile> = runCatching {
     val array = JSONArray(raw)
@@ -139,6 +145,12 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     var profiles by remember { mutableStateOf<List<Profile>>(emptyList()) }
     var search by remember { mutableStateOf("") }
     var profileScreen by remember { mutableStateOf(false) }
+    var nftShopScreen by remember { mutableStateOf(false) }
+    var publicProfile by remember { mutableStateOf<Profile?>(null) }
+    var nftItems by remember { mutableStateOf<List<NftItem>>(emptyList()) }
+    var walletBalance by remember { mutableLongStateOf(0L) }
+    var myNfts by remember { mutableStateOf<List<NftItem>>(emptyList()) }
+    var publicNfts by remember { mutableStateOf<List<NftItem>>(emptyList()) }
     var myName by remember { mutableStateOf("") }
     var myUsername by remember { mutableStateOf("") }
     var myBio by remember { mutableStateOf("") }
@@ -146,6 +158,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     var avatarUri by remember { mutableStateOf<Uri?>(null) }
     val appContext = androidx.compose.ui.platform.LocalContext.current
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> avatarUri = uri }
+    val nftImageLoader = remember { ImageLoader.Builder(appContext).components { add(SvgDecoder.Factory()) }.build() }
     var activeChat by remember { mutableStateOf<String?>(null) }
     var activePeer by remember { mutableStateOf<Profile?>(null) }
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
@@ -171,6 +184,35 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
             }
             if (result.ok) profiles = parseProfiles(result.raw).filter { it.id != currentId }
             else notice = result.message
+        }
+    }
+
+    fun loadWallet(currentToken: String, ownerId: String) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { apiRequest("GET", "/xaka_wallets?select=balance&user_id=eq." + ownerId + "&limit=1", currentToken) }
+            if (result.ok) { val arr = runCatching { JSONArray(result.raw) }.getOrElse { JSONArray() }; walletBalance = if (arr.length() > 0) arr.getJSONObject(0).optLong("balance") else 0L }
+        }
+    }
+    fun loadNftShop(currentToken: String) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { apiRequest("GET", "/xaka_nft_items?select=id,name,description,price,image_url&active=eq.true&order=price.asc", currentToken) }
+            if (result.ok) {
+                val arr = runCatching { JSONArray(result.raw) }.getOrElse { JSONArray() }
+                nftItems = (0 until arr.length()).map { i -> val o = arr.getJSONObject(i); NftItem(o.optString("id"), o.optString("name"), o.optString("description"), o.optLong("price"), o.optString("image_url")) }
+                loadMyNfts(currentToken, userId)
+            } else notice = result.message
+        }
+    }
+    fun loadMyNfts(currentToken: String, ownerId: String) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { apiRequest("GET", "/xaka_nft_ownership?select=item_id&user_id=eq." + ownerId + "&order=purchased_at.desc", currentToken) }
+            if (result.ok) { val arr = runCatching { JSONArray(result.raw) }.getOrElse { JSONArray() }; myNfts = (0 until arr.length()).mapNotNull { i -> nftItems.firstOrNull { it.id == arr.getJSONObject(i).optString("item_id") } } }
+        }
+    }
+    fun loadPublicNfts(currentToken: String, ownerId: String) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { apiRequest("GET", "/xaka_nft_ownership?select=item_id&user_id=eq." + ownerId + "&order=purchased_at.desc", currentToken) }
+            if (result.ok) { val arr = runCatching { JSONArray(result.raw) }.getOrElse { JSONArray() }; publicNfts = (0 until arr.length()).mapNotNull { i -> nftItems.firstOrNull { it.id == arr.getJSONObject(i).optString("item_id") } } }
         }
     }
 
@@ -247,7 +289,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                 prefs.edit().putString("user_id", userId).apply()
             }
         }
-        if (userId.isNotBlank()) loadProfiles(current, userId)
+        if (userId.isNotBlank()) { loadProfiles(current, userId); loadWallet(current, userId); loadNftShop(current) }
     }
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Purple, background = Page, surface = Color.White)) {
