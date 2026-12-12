@@ -133,3 +133,98 @@ begin
   end if;
 end;
 $$;
+
+
+-- XakaCoin wallets and the XakaNFT collection.
+create table if not exists public.xaka_wallets (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  balance bigint not null default 0 check (balance >= 0),
+  updated_at timestamptz not null default now()
+);
+create table if not exists public.xaka_nft_items (
+  id text primary key,
+  name text not null,
+  description text not null default '',
+  price bigint not null check (price > 0),
+  image_url text not null,
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.xaka_nft_ownership (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  item_id text not null references public.xaka_nft_items(id),
+  purchased_at timestamptz not null default now(),
+  request_id uuid not null,
+  unique(user_id, request_id)
+);
+create table if not exists public.xaka_coin_transactions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  amount bigint not null,
+  reason text not null,
+  reference_id uuid,
+  created_at timestamptz not null default now()
+);
+
+insert into public.xaka_nft_items(id,name,description,price,image_url) values
+('crystal-x','Crystal X','Кристалл энергии Xaka',250,'https://raw.githubusercontent.com/lza387981-ai/XakaMeseg/main/app/src/main/assets/nft/crystal-x.svg'),
+('royal-crown','Royal Crown','Корона королевской коллекции',500,'https://raw.githubusercontent.com/lza387981-ai/XakaMeseg/main/app/src/main/assets/nft/royal-crown.svg'),
+('neon-butterfly','Neon Butterfly','Неоновая бабочка',350,'https://raw.githubusercontent.com/lza387981-ai/XakaMeseg/main/app/src/main/assets/nft/neon-butterfly.svg'),
+('dragon-egg','Dragon Egg','Редкое яйцо дракона',750,'https://raw.githubusercontent.com/lza387981-ai/XakaMeseg/main/app/src/main/assets/nft/dragon-egg.svg'),
+('purple-aura','Purple Aura','Аура фиолетовой энергии',900,'https://raw.githubusercontent.com/lza387981-ai/XakaMeseg/main/app/src/main/assets/nft/purple-aura.svg'),
+('xaka-star','Xaka Star','Звезда коллекционера',1200,'https://raw.githubusercontent.com/lza387981-ai/XakaMeseg/main/app/src/main/assets/nft/xaka-star.svg')
+on conflict (id) do nothing;
+
+alter table public.xaka_wallets enable row level security;
+alter table public.xaka_nft_items enable row level security;
+alter table public.xaka_nft_ownership enable row level security;
+alter table public.xaka_coin_transactions enable row level security;
+
+create policy "Users can read own XakaCoin wallet" on public.xaka_wallets for select to authenticated using ((select auth.uid())=user_id);
+create policy "Authenticated users can browse active NFTs" on public.xaka_nft_items for select to authenticated using (active=true);
+create policy "Authenticated users can view NFT collections" on public.xaka_nft_ownership for select to authenticated using (true);
+create policy "Users can view own XakaCoin transactions" on public.xaka_coin_transactions for select to authenticated using ((select auth.uid())=user_id);
+
+create or replace function private.create_xaka_wallet()
+returns trigger language plpgsql security definer set search_path=''
+as $$
+begin
+  insert into public.xaka_wallets(user_id,balance) values(new.id,1500) on conflict(user_id) do nothing;
+  if found then
+    insert into public.xaka_coin_transactions(user_id,amount,reason) values(new.id,1500,'welcome_bonus');
+  end if;
+  return new;
+end;
+$$;
+create trigger on_profile_create_xaka_wallet after insert on public.profiles for each row execute function private.create_xaka_wallet();
+
+create or replace function public.buy_xaka_nft(p_item_id text, p_request_id uuid)
+returns jsonb language plpgsql security definer set search_path=''
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_item public.xaka_nft_items%rowtype;
+  v_balance bigint;
+  v_ownership uuid;
+begin
+  if v_user is null then raise exception 'not_authenticated'; end if;
+  if p_request_id is null then raise exception 'request_id_required'; end if;
+  select id into v_ownership from public.xaka_nft_ownership where user_id=v_user and request_id=p_request_id;
+  if v_ownership is not null then
+    select balance into v_balance from public.xaka_wallets where user_id=v_user;
+    return jsonb_build_object('ok',true,'already_processed',true,'balance',coalesce(v_balance,0),'ownership_id',v_ownership);
+  end if;
+  select * into v_item from public.xaka_nft_items where id=p_item_id and active=true;
+  if not found then raise exception 'nft_not_available'; end if;
+  insert into public.xaka_wallets(user_id,balance) values(v_user,1500) on conflict(user_id) do nothing;
+  select balance into v_balance from public.xaka_wallets where user_id=v_user for update;
+  if v_balance < v_item.price then raise exception 'insufficient_xakacoin'; end if;
+  update public.xaka_wallets set balance=balance-v_item.price,updated_at=now() where user_id=v_user returning balance into v_balance;
+  insert into public.xaka_nft_ownership(user_id,item_id,request_id) values(v_user,p_item_id,p_request_id) returning id into v_ownership;
+  insert into public.xaka_coin_transactions(user_id,amount,reason,reference_id) values(v_user,-v_item.price,'nft_purchase',v_ownership);
+  return jsonb_build_object('ok',true,'already_processed',false,'balance',v_balance,'ownership_id',v_ownership);
+end;
+$$;
+revoke all on function public.buy_xaka_nft(text,uuid) from public,anon;
+grant execute on function public.buy_xaka_nft(text,uuid) to authenticated;
