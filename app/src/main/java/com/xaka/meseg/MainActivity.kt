@@ -1,9 +1,12 @@
 package com.xaka.meseg
 
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -15,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import coil.compose.AsyncImage
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,7 +102,7 @@ private fun apiRequest(method: String, path: String, token: String? = null, body
     }
 }
 
-private data class Profile(val id: String, val email: String, val username: String, val displayName: String) {
+private data class Profile(val id: String, val email: String, val username: String, val displayName: String, val avatarUrl: String = "", val bio: String = "") {
     val title: String get() = displayName.ifBlank { username.ifBlank { email.substringBefore("@").ifBlank { "Пользователь" } } }
 }
 private data class ChatMessage(val id: String, val senderId: String, val body: String, val createdAt: String)
@@ -107,7 +111,7 @@ private fun parseProfiles(raw: String): List<Profile> = runCatching {
     val array = JSONArray(raw)
     (0 until array.length()).map { i ->
         val o = array.getJSONObject(i)
-        Profile(o.optString("id"), o.optString("email"), o.optString("username").takeUnless { it == "null" }.orEmpty(), o.optString("display_name").takeUnless { it == "null" }.orEmpty())
+        Profile(o.optString("id"), o.optString("email").takeUnless { it == "null" }.orEmpty(), o.optString("username").takeUnless { it == "null" }.orEmpty(), o.optString("display_name").takeUnless { it == "null" }.orEmpty(), o.optString("avatar_url").takeUnless { it == "null" }.orEmpty(), o.optString("bio").takeUnless { it == "null" }.orEmpty())
     }
 }.getOrElse { emptyList() }
 
@@ -137,6 +141,10 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     var myName by remember { mutableStateOf("") }
     var myUsername by remember { mutableStateOf("") }
     var myBio by remember { mutableStateOf("") }
+    var myAvatar by remember { mutableStateOf("") }
+    var avatarUri by remember { mutableStateOf<Uri?>(null) }
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> avatarUri = uri }
     var activeChat by remember { mutableStateOf<String?>(null) }
     var activePeer by remember { mutableStateOf<Profile?>(null) }
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
@@ -158,7 +166,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     fun loadProfiles(currentToken: String, currentId: String) {
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                apiRequest("GET", "/profiles?select=id,email,username,display_name&order=display_name.asc&limit=100", currentToken)
+                apiRequest("GET", "/profiles?select=id,email,username,display_name,avatar_url,bio&order=display_name.asc&limit=100", currentToken)
             }
             if (result.ok) profiles = parseProfiles(result.raw).filter { it.id != currentId }
             else notice = result.message
@@ -249,6 +257,14 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                         TextButton(onClick = { profileScreen = false }) { Text("‹ Назад") }
                         Text("Мой профиль", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(16.dp))
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (avatarUri != null) AsyncImage(model = avatarUri, contentDescription = "Выбранный аватар", modifier = Modifier.size(112.dp).background(Color(0xFFE9DFFF), CircleShape))
+                            else if (myAvatar.startsWith("https://")) AsyncImage(model = myAvatar, contentDescription = "Мой аватар", modifier = Modifier.size(112.dp).background(Color(0xFFE9DFFF), CircleShape))
+                            else Box(Modifier.size(112.dp).background(Color(0xFFE9DFFF), CircleShape), contentAlignment = Alignment.Center) { Text(myName.take(1).ifBlank { "X" }.uppercase(), color = Purple, fontSize = 38.sp, fontWeight = FontWeight.Bold) }
+                            TextButton(onClick = { avatarPicker.launch("image/*") }, enabled = !busy) { Text("Выбрать фото из галереи") }
+                            if (avatarUri != null) TextButton(onClick = { avatarUri = null }) { Text("Отменить выбор фото") }
+                        }
+                        Spacer(Modifier.height(8.dp))
                         OutlinedTextField(myName, { myName = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Имя") }, singleLine = true)
                         Spacer(Modifier.height(10.dp))
                         OutlinedTextField(myUsername, { myUsername = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' }.take(24) }, Modifier.fillMaxWidth(), label = { Text("Юзернейм без @") }, singleLine = true)
@@ -259,12 +275,41 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                             val current = token ?: return@Button
                             busy = true
                             scope.launch {
+                                var finalAvatar = myAvatar
+                                val selectedAvatar = avatarUri
+                                if (selectedAvatar != null) {
+                                    val uploadResult = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val mime = appContext.contentResolver.getType(selectedAvatar) ?: "image/jpeg"
+                                            require(mime == "image/jpeg" || mime == "image/png" || mime == "image/webp") { "Выбери JPG, PNG или WEBP." }
+                                            val bytes = appContext.contentResolver.openInputStream(selectedAvatar)?.use { it.readBytes() } ?: error("Не удалось прочитать изображение.")
+                                            require(bytes.size <= 5 * 1024 * 1024) { "Аватар должен быть не больше 5 МБ." }
+                                            val ext = when (mime) { "image/png" -> "png"; "image/webp" -> "webp"; else -> "jpg" }
+                                            val objectPath = userId + "/avatar." + ext
+                                            val connection = (URL(BuildConfig.SUPABASE_URL + "/storage/v1/object/profile-avatars/" + objectPath).openConnection() as HttpURLConnection).apply {
+                                                requestMethod = "POST"; connectTimeout = 20000; readTimeout = 20000; doOutput = true
+                                                setRequestProperty("apikey", BuildConfig.SUPABASE_ANON_KEY)
+                                                setRequestProperty("Authorization", "Bearer " + current)
+                                                setRequestProperty("Content-Type", mime)
+                                                setRequestProperty("x-upsert", "true")
+                                            }
+                                            connection.outputStream.use { it.write(bytes) }
+                                            val status = connection.responseCode
+                                            val responseBody = (if (status in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                                            connection.disconnect()
+                                            check(status in 200..299) { "Загрузка фото не удалась ($status): " + responseBody }
+                                            BuildConfig.SUPABASE_URL + "/storage/v1/object/public/profile-avatars/" + objectPath
+                                        }
+                                    }
+                                    if (uploadResult.isFailure) { busy = false; notice = uploadResult.exceptionOrNull()?.message ?: "Не удалось загрузить аватар."; return@launch }
+                                    finalAvatar = uploadResult.getOrThrow()
+                                }
                                 val saved = withContext(Dispatchers.IO) {
-                                    apiRequest("PATCH", "/profiles?id=eq.$userId", current, JSONObject().put("display_name", myName.trim()).put("username", myUsername.trim().ifBlank { JSONObject.NULL }).put("bio", myBio.trim()), "return=minimal")
+                                    apiRequest("PATCH", "/profiles?id=eq.$userId", current, JSONObject().put("display_name", myName.trim()).put("username", myUsername.trim().ifBlank { JSONObject.NULL }).put("bio", myBio.trim()).put("avatar_url", finalAvatar.ifBlank { JSONObject.NULL }), "return=minimal")
                                 }
                                 busy = false
                                 notice = if (saved.ok) "Профиль сохранён" else saved.message
-                                if (saved.ok) { profileScreen = false; loadProfiles(current, userId) }
+                                if (saved.ok) { myAvatar = finalAvatar; avatarUri = null; profileScreen = false; loadProfiles(current, userId) }
                             }
                         }, enabled = !busy && myName.isNotBlank() && (myUsername.isBlank() || myUsername.length >= 3), modifier = Modifier.fillMaxWidth()) { Text("Сохранить") }
                     }
@@ -320,7 +365,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                 val current = token
                                 if (current != null && userId.isNotBlank()) {
                                     scope.launch {
-                                        val mine = withContext(Dispatchers.IO) { apiRequest("GET", "/profiles?select=email,username,display_name,bio&id=eq.$userId&limit=1", current) }
+                                        val mine = withContext(Dispatchers.IO) { apiRequest("GET", "/profiles?select=email,username,display_name,bio,avatar_url&id=eq.$userId&limit=1", current) }
                                         if (mine.ok) {
                                             val arr = runCatching { JSONArray(mine.raw) }.getOrElse { JSONArray() }
                                             if (arr.length() > 0) {
@@ -328,6 +373,8 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                                 myName = item.optString("display_name").takeUnless { it == "null" }.orEmpty()
                                                 myUsername = item.optString("username").takeUnless { it == "null" }.orEmpty()
                                                 myBio = item.optString("bio").takeUnless { it == "null" }.orEmpty()
+                                                myAvatar = item.optString("avatar_url").takeUnless { it == "null" }.orEmpty()
+                                                avatarUri = null
                                             }
                                         }
                                     }
@@ -368,13 +415,15 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                             .clickable(enabled = !busy) { openConversation(profile) }.padding(14.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Box(Modifier.size(46.dp).background(Color(0xFFE9DFFF), CircleShape), contentAlignment = Alignment.Center) {
-                                            Text(profile.title.take(1).uppercase(), color = Purple, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                                        Box(Modifier.size(52.dp).background(Color(0xFFE9DFFF), CircleShape), contentAlignment = Alignment.Center) {
+                                            if (profile.avatarUrl.startsWith("https://")) AsyncImage(model = profile.avatarUrl, contentDescription = "Аватар " + profile.title, modifier = Modifier.fillMaxSize())
+                                            else Text(profile.title.take(1).uppercase(), color = Purple, fontWeight = FontWeight.Bold, fontSize = 19.sp)
                                         }
                                         Spacer(Modifier.width(12.dp))
                                         Column(Modifier.weight(1f)) {
                                             Text(profile.title, color = Ink, fontWeight = FontWeight.SemiBold)
                                             Text(profile.username.takeIf { it.isNotBlank() }?.let { "@$it" } ?: profile.email, color = Muted, fontSize = 12.sp)
+                                            if (profile.bio.isNotBlank()) Text(profile.bio, color = Muted, fontSize = 11.sp, maxLines = 1)
                                         }
                                         Text("Написать  ›", color = Purple, fontSize = 13.sp)
                                     }
