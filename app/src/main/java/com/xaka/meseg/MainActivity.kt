@@ -664,7 +664,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                         }
                     }
                     Spacer(Modifier.height(22.dp))
-                    Text("Xaka • версия 0.5.1", color = Muted, fontSize = 12.sp)
+                    Text("Xaka • версия 0.6.0", color = Muted, fontSize = 12.sp)
                 }
             }
         }
