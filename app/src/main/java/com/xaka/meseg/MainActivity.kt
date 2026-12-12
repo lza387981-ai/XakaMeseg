@@ -315,7 +315,24 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
                                 Text("XakaMeseg", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                                 Text("Личные сообщения", color = Muted, fontSize = 13.sp)
                             }
-                            TextButton(onClick = { profileScreen = true }) { Text("Профиль") }
+                            TextButton(onClick = {
+                                profileScreen = true
+                                val current = token
+                                if (current != null && userId.isNotBlank()) {
+                                    scope.launch {
+                                        val mine = withContext(Dispatchers.IO) { apiRequest("GET", "/profiles?select=email,username,display_name,bio&id=eq.$userId&limit=1", current) }
+                                        if (mine.ok) {
+                                            val arr = runCatching { JSONArray(mine.raw) }.getOrElse { JSONArray() }
+                                            if (arr.length() > 0) {
+                                                val item = arr.getJSONObject(0)
+                                                myName = item.optString("display_name").takeUnless { it == "null" }.orEmpty()
+                                                myUsername = item.optString("username").takeUnless { it == "null" }.orEmpty()
+                                                myBio = item.optString("bio").takeUnless { it == "null" }.orEmpty()
+                                            }
+                                        }
+                                    }
+                                }
+                            }) { Text("Профиль") }
                             TextButton(onClick = {
                                 prefs.edit().clear().apply()
                                 token = null; userId = ""; profiles = emptyList()
