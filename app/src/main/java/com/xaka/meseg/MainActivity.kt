@@ -295,7 +295,47 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
     MaterialTheme(colorScheme = lightColorScheme(primary = Purple, background = Page, surface = Color.White)) {
         Surface(Modifier.fillMaxSize(), color = Page) {
             if (token != null) {
-                if (profileScreen) {
+                if (nftShopScreen) {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { nftShopScreen = false }) { Text("‹ Назад") }
+                            Text("XakaNFT Shop", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text("✦ " + walletBalance + " XakaCoin", color = Purple, fontWeight = FontWeight.Bold)
+                        }
+                        Text("Коллекционные предметы", color = Muted, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+                        LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.weight(1f).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(nftItems.size) { index ->
+                                val nft = nftItems[index]
+                                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                                    Column(Modifier.padding(9.dp)) {
+                                        AsyncImage(model = nft.imageUrl, imageLoader = nftImageLoader, contentDescription = nft.name, modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
+                                        Spacer(Modifier.height(7.dp))
+                                        Text(nft.name, color = Ink, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        Text(nft.description, color = Muted, fontSize = 11.sp, maxLines = 2, minLines = 2)
+                                        Text(nft.price.toString() + " XakaCoin", color = Purple, fontWeight = FontWeight.Bold)
+                                        Button(onClick = {
+                                            val current = token ?: return@Button
+                                            busy = true
+                                            scope.launch {
+                                                val result = withContext(Dispatchers.IO) { apiRequest("POST", "/rpc/buy_xaka_nft", current, JSONObject().put("p_item_id", nft.id).put("p_request_id", UUID.randomUUID().toString())) }
+                                                busy = false
+                                                if (result.ok) {
+                                                    walletBalance = result.json.optLong("balance", walletBalance)
+                                                    notice = "NFT «" + nft.name + "» добавлен в коллекцию!"
+                                                    loadMyNfts(current, userId)
+                                                } else notice = if (result.message.contains("insufficient_xakacoin")) "Не хватает XakaCoin для покупки." else result.message
+                                            }
+                                        }, enabled = !busy && walletBalance >= nft.price, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)) {
+                                            Text(if (walletBalance >= nft.price) "Купить" else "Не хватает монет", fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Purple)
+                    }
+                } else if (profileScreen) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
                         TextButton(onClick = { profileScreen = false }) { Text("‹ Назад") }
                         Text("Мой профиль", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
