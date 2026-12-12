@@ -107,7 +107,7 @@ private fun parseProfiles(raw: String): List<Profile> = runCatching {
     val array = JSONArray(raw)
     (0 until array.length()).map { i ->
         val o = array.getJSONObject(i)
-        Profile(o.optString("id"), o.optString("email"), o.optString("username"), o.optString("display_name"))
+        Profile(o.optString("id"), o.optString("email"), o.optString("username").takeUnless { it == "null" }.orEmpty(), o.optString("display_name").takeUnless { it == "null" }.orEmpty())
     }
 }.getOrElse { emptyList() }
 
