@@ -154,6 +154,8 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
         }
     }
 
+    var loadMessages: (String, String) -> Unit = { _, _ -> }
+
     fun openConversation(peer: Profile) {
         val currentToken = token ?: return
         if (userId.isBlank()) { notice = "Не удалось определить ID аккаунта. Выйди и войди снова."; return }
@@ -189,7 +191,7 @@ private fun XakaMesegApp(initialToken: String?, prefs: android.content.SharedPre
         }
     }
 
-    fun loadMessages(conversationId: String, currentToken: String) {
+    loadMessages = { conversationId, currentToken ->
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 apiRequest("GET", "/messages?select=id,sender_id,body,created_at&conversation_id=eq.$conversationId&order=created_at.asc&limit=100", currentToken)
